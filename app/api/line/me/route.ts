@@ -17,7 +17,8 @@ export async function POST(req: Request) {
     .eq('line_user_id', who.sub).maybeSingle();
   if (!u) return NextResponse.json({ user: null, projects: [] });
 
-  const projects = await myProjects(db, who.sub, u.profile_id);
+  // Editors only work in ClickUp; production projects are never sent to them.
+  const projects = u.role === 'editor' ? [] : await myProjects(db, who.sub, u.profile_id);
 
   const { profile_id: _p, ...safe } = u; void _p;
   return NextResponse.json({ user: safe, projects });

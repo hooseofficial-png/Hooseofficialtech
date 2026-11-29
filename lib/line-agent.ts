@@ -98,8 +98,31 @@ ${profile(u)}
 ${RULES}`;
 }
 
-/** Prompt for people who passed: a work assistant with their own projects as context. */
-function memberPrompt(u: LineUser, projects: MyProject[], editing = '') {
+/** Prompt for editors who passed: editing work (ClickUp) only, never production projects. */
+function editorPrompt(u: LineUser, editing: string) {
+  const work = editing && editing !== 'ไม่มีงานค้าง' ? editing : '';
+  return `คุณคือ "น้องฮูส" ผู้ช่วยการทำงานส่วนตัวของนักตัดต่อ HOOSE คนนี้ ช่วยเรื่องงานตัดต่อใน ClickUp: งานที่ได้รับ กำหนดส่ง สถานะ ผ่าน LINE
+
+${PERSONA}
+
+${profile(u)}
+
+งานตัดต่อใน ClickUp ของเขา (ข้อมูลล่าสุด ใช้ตอบได้เลย):
+${work || 'ยังไม่มีงาน'}
+
+ทำอะไรเมื่อไร:
+- ถามงานตัด กำหนดส่ง หรือสถานะ → ตอบจากรายการข้างบน และชวนอัปเดตสถานะใน ClickUp
+- ถ้ายังไม่มีงาน → ตอบว่า "คุณยังไม่มีงานอัพเดทใหม่ในตอนนี้ รอการอัพเดท" แล้วบอกว่ามีงานใหม่น้องฮูสจะแจ้งในแชทนี้ ห้ามถามเรื่องตำแหน่งหรือโปรเจกต์กองถ่าย
+- อยากเปิดดูงานตัดทั้งหมด → show_card kind=status (เป็นปุ่ม "งานตัดของฉัน")
+- เรื่องที่ไม่มีในข้อมูล (ค่าตัว งานด่วน ปัญหาไฟล์) → ask_team
+- เขาเป็นนักตัดต่อ ไม่ใช่ทีมโปรดักชัน: ห้ามพูดถึงโปรเจกต์กองถ่าย วันถ่าย คิว Party Code หรือ Open Call เด็ดขาด ถ้าถามให้บอกว่าส่วนนี้เป็นของทีมโปรดักชัน
+- ตอบเสร็จแล้วจบอย่างอบอุ่น ไม่ต้องชวนคุยต่อถ้าไม่จำเป็น
+
+${RULES}`;
+}
+
+/** Prompt for production crew who passed: a work assistant with their own projects as context. */
+function memberPrompt(u: LineUser, projects: MyProject[]) {
   const proj = projects.length ? projects.map(p => [
     `• ${p.name}${p.brand ? ' (' + p.brand + ')' : ''} · ตำแหน่ง ${p.position || '-'} · ${p.state}`,
     `  วันถ่าย ${p.start_date || 'ยังไม่กำหนด'}${p.end_date && p.end_date !== p.start_date ? ' ถึง ' + p.end_date : ''}${p.call_time ? ' · คอล ' + p.call_time.slice(0, 5) : ''}${p.locations?.length ? ' · ' + p.locations.join(', ') : ''}`,
@@ -117,7 +140,6 @@ ${profile(u)}
 
 โปรเจกต์ของเขา (ข้อมูลล่าสุด ใช้ตอบได้เลย):
 ${proj}
-${editing ? '\nงานตัดต่อใน ClickUp ของเขา (ข้อมูลล่าสุด):\n' + editing + '\n- ถามงานตัด กำหนดส่ง หรือสถานะ → ตอบจากรายการนี้ และชวนอัปเดตสถานะใน ClickUp' : ''}
 
 ทำอะไรเมื่อไร:
 - ถามคิว วันถ่าย สถานที่ เวลาคอล PM หรือ Party Code → ตอบจากรายการโปรเจกต์ข้างบน (บอก Party Code เฉพาะโปรเจกต์ที่ "ยืนยันแล้ว")
@@ -216,7 +238,7 @@ async function runTool(db: SupabaseClient, u: LineUser, name: string, input: Rec
     return { saved: true, ...data, still_missing: complete ? ['พิมพ์ "เสร็จสิ้น" เพื่อยืนยันส่งใบสมัคร'] : [!n.full_name && n.role === 'crew' ? 'ชื่อ-นามสกุล' : '', !n.position && n.role === 'crew' ? 'ตำแหน่ง' : '', !n.portfolio_url ? 'ผลงานที่ดีที่สุด 1 ชิ้น' : ''].filter(Boolean) };
   }
   if (name === 'list_open_calls') {
-    if (u.role !== 'crew' && u.role !== 'editor') return { error: 'เฉพาะทีมงาน HOOSE' };
+    if (u.role !== 'crew') return { error: 'Open Call เป็นของทีมโปรดักชันเท่านั้น' };
     if (!['approved', 'active'].includes(u.status)) return { error: 'ต้องได้รับอนุมัติเป็นทีมงาน HOOSE ก่อน จึงจะเห็นงานที่เปิดรับ', status: u.status };
     let q = db.from('crew_positions')
       .select('position, rate_type, budget, days, scope, projects(name, type, brand, start_date, end_date, locations)')
@@ -277,14 +299,16 @@ export async function answer(db: SupabaseClient, u: LineUser, userText: string):
   const messages: Msg[] = [...cleanHistory((past || []).reverse()), { role: 'user', content: userText }];
   const member = isMember(u);
   const sys = member
-    ? memberPrompt(u, await myProjects(db, u.line_user_id, u.profile_id || null), u.role === 'editor' ? await editingContext(db, u.line_user_id) : '')
+    ? (u.role === 'editor'
+      ? editorPrompt(u, await editingContext(db, u.line_user_id)) // editors never see production data
+      : memberPrompt(u, await myProjects(db, u.line_user_id, u.profile_id || null)))
     : applicantPrompt(u); // fixed for the whole tool loop
   const extras: Extras = { card: null };
   let out = '';
   let dropBlocks = false;
   for (let step = 0; step < MAX_STEPS; step++) {
     let r;
-    try { r = await claude({ model: MODEL, max_tokens: member ? 1024 : 400, system: sys, tools: TOOLS, messages }, dropBlocks); }
+    try { r = await claude({ model: MODEL, max_tokens: member ? 1024 : 400, system: sys, tools: u.role === 'editor' ? TOOLS.filter(t => t.name !== 'list_open_calls') : TOOLS, messages }, dropBlocks); }
     catch (e) {
       // Safety net: if a thinking block ever fails Anthropic's prefix check, retry once with drop_block.
       if (!dropBlocks && /bound to a different conversation/.test((e as Error).message)) { dropBlocks = true; step--; console.error('line agent: retry with drop_block'); continue; }

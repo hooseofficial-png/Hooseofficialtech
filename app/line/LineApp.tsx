@@ -73,6 +73,8 @@ export default function LineApp({ liffId, view: initial }: { liffId: string; vie
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { setErr(j.error || 'โหลดข้อมูลไม่สำเร็จ'); setState('error'); return; }
     setMe(j.user); setProjects(j.projects || []); setState('ready');
+    // Editors only have editing work: the production "projects" page is not theirs.
+    if (j.user?.role === 'editor' && ['approved', 'active'].includes(j.user?.status)) setView(v => (v === 'projects' ? 'work' : v));
   }
 
   useEffect(() => {
@@ -122,7 +124,9 @@ export default function LineApp({ liffId, view: initial }: { liffId: string; vie
       {view !== 'apply' && view !== 'work' && (
         <div className="seg" role="tablist" style={{ alignSelf: 'flex-start' }}>
           <button className={view === 'status' ? 'on' : ''} onClick={() => go('status')}>สถานะ</button>
-          <button className={view === 'projects' ? 'on' : ''} onClick={() => go('projects')}>โปรเจกต์</button>
+          {me?.role === 'editor'
+            ? <button onClick={() => go('work')}>งานตัด</button>
+            : <button className={view === 'projects' ? 'on' : ''} onClick={() => go('projects')}>โปรเจกต์</button>}
         </div>
       )}
 

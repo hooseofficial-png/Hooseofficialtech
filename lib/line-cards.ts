@@ -60,10 +60,9 @@ type QR = { label: string; uri?: string; text?: string };
 export function withQuickMenu(m: LineMessage, u: { role: string | null; status: string; survey_done_at?: string | null }): LineMessage {
   if (!['approved', 'active'].includes(u.status)) return m;
   const items: QR[] = [];
-  const status = liffUrl('status'); const projects = liffUrl('projects'); const work = liffUrl('work');
-  if (u.role === 'editor' && work) items.push({ label: '✂️ งานตัดของฉัน', uri: work });
-  else if (status) items.push({ label: '📋 สถานะงานของฉัน', uri: status });
-  if (projects && u.role !== 'editor') items.push({ label: '🎬 อัปเดตโปรเจกต์', uri: projects });
+  // Editors and production crew are separate: each gets only their own button.
+  const url = u.role === 'editor' ? liffUrl('work') : liffUrl('projects');
+  if (url) items.push({ label: u.role === 'editor' ? '✂️ งานตัดของฉัน' : '🎬 โปรเจกต์ของฉัน', uri: url });
   if (!items.length) return m;
   return { ...m, quickReply: { items: items.map(i => ({ type: 'action', action: { type: 'uri', label: i.label, uri: i.uri } })) } };
 }
@@ -111,14 +110,15 @@ export function appliedCard(name: string, role: string): LineMessage {
 
 /** "My status" card with a button to the LIFF status page (works like a mini dashboard). */
 export function statusCard(u: { full_name?: string; display_name?: string; status: string; role: string | null }): LineMessage {
-  const url = liffUrl('status');
+  const editor = u.role === 'editor';
+  const url = editor && ['approved', 'active'].includes(u.status) ? liffUrl('work') : liffUrl('status');
   const line: Record<string, string> = {
     new: 'ยังไม่ได้เริ่มสมัคร', applying: 'เลือกบทบาทแล้ว รอกรอกใบสมัคร', applied: 'ส่งใบสมัครแล้ว ทีมกำลังดูผลงาน 👀',
     interview: 'ผ่านรอบผลงานแล้ว รอสัมภาษณ์ 🗓️', approved: 'ผ่านการคัดเลือกแล้ว 🎉', rejected: 'รอบนี้ยังไม่ผ่าน',
     active: 'เป็นทีมงาน HOOSE แล้ว 💙', blocked: 'บัญชีถูกระงับ'
   };
-  return card('สถานะของฉัน', 'สถานะของฉัน 📋', [line[u.status] || u.status, 'กดดูรายละเอียดและอัปเดตโปรเจกต์ได้ที่นี่ค่ะ'],
-    url ? [{ label: 'เปิดดูสถานะ', uri: url, primary: true }] : []);
+  return card('สถานะของฉัน', 'สถานะของฉัน 📋', [line[u.status] || u.status, editor ? 'กดดูงานตัดของคุณได้ที่นี่ค่ะ' : 'กดดูรายละเอียดและอัปเดตโปรเจกต์ได้ที่นี่ค่ะ'],
+    url ? [{ label: editor ? 'งานตัดของฉัน' : 'เปิดดูสถานะ', uri: url, primary: true }] : []);
 }
 
 // ---------- editor questionnaire (tap to answer; no AI cost) ----------
