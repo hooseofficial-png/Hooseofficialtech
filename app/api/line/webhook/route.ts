@@ -190,7 +190,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       attention_note: `น้องฮูสตอบไม่ได้: "${msg.slice(0, 120)}"` }).eq('line_user_id', userId);
     const msgs: LineMessage[] = splitReply(ans.text).map(t => text(t));
     if (ans.card === 'welcome') msgs.push(welcomeCard(u.display_name));
-    if (ans.card === 'form' && u.role === 'editor') msgs.push(nextStepCard('editor'));
+    if (ans.card === 'form' && u.role === 'editor' && !(await lastBotTextBefore(db, userId)).includes('แบบสอบถาม')) msgs.push(nextStepCard('editor'));
     if (ans.card === 'status' && ['approved', 'active'].includes(u.status)) msgs.push(statusCard(u));
     msgs[msgs.length - 1] = quick(msgs[msgs.length - 1]);
     await reply(ev.replyToken, msgs);
@@ -219,10 +219,12 @@ const ASK_NAME = 'กรุณาพิมพ์ชื่อ-นามสกุ�
 const ASK_EMAIL_FIRST = 'กรุณาพิมพ์อีเมลส่วนตัวของคุณค่ะ (ใช้อีเมลเดียวกันตอนตอบแบบสอบถามนะคะ)';
 const ASK_PHONE = 'กรุณาพิมพ์เบอร์โทรศัพท์ที่ติดต่อได้ค่ะ';
 const ASK_EMAIL = 'ขอบคุณค่ะ 🙏 กรุณาพิมพ์อีเมลที่คุณใช้ตอบแบบสอบถาม ในแชทนี้ เพื่อยืนยันว่าเป็นของคุณค่ะ';
+/** "ส่งแล้วครับ", "กรอกไปแล้วค่ะ", "ตอบแบบสอบถามเรียบร้อย"… = done (once name, email and phone are given). */
+const EDITOR_DONE = /^(?:(?:ส่ง|กรอก|ตอบ|ทำ)(?:แบบสอบถาม|ฟอร์ม|ใบสมัคร)?\s*(?:ไป)?\s*(?:แล้ว|เรียบร้อย(?:แล้ว)?|เสร็จ(?:แล้ว)?)|เสร็จสิ้น(?:แล้ว)?|เรียบร้อย(?:แล้ว)?|เสร็จแล้ว|done)\s*(?:นะ)?\s*(?:ค่ะ|ครับ|คะ|นะคะ|จ้า|จ้ะ|คับ|ค่า|ฮะ|ครับผม)?[!！.\s]*$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const cleanEmail = (x: string) => x.trim().toLowerCase().replace(/[\u200b\s]/g, '');
 const phoneDigits = (x: string) => { const d = x.replace(/\D/g, '').replace(/^66/, '0'); return /^0\d{8,9}$/.test(d) ? d : ''; };
-const NOT_FOUND = (e: string) => `ยังไม่พบใบสมัครที่ใช้อีเมล ${e} ค่ะ กรุณาตรวจว่ากดส่งฟอร์มแล้ว ถ้าในฟอร์มใช้อีเมลอื่น พิมพ์อีเมลนั้นในแชทนี้ได้เลยค่ะ`;
+const NOT_FOUND = (e: string) => `ยังไม่พบใบสมัครที่ใช้อีเมล ${e} ค่ะ ถ้าเพิ่งกดส่ง เดี๋ยวน้องฮูสเช็กให้อีกครั้งและแจ้งในแชทนี้นะคะ 🙏 ถ้าในแบบสอบถามใช้อีเมลอื่น พิมพ์อีเมลนั้นมาได้เลยค่ะ`;
 
 /** The next contact detail to ask an editor applicant for ('' = all given). Never asks twice. */
 function editorNext(u: LineUser) {
@@ -230,6 +232,12 @@ function editorNext(u: LineUser) {
   if (!u.email) return ASK_EMAIL_FIRST;
   if (!u.phone) return ASK_PHONE;
   return '';
+}
+
+/** The bot's message before the one the assistant just stored (the assistant logs its own turn first). */
+async function lastBotTextBefore(db: ReturnType<typeof sbAdmin>, id: string) {
+  const { data } = await db.from('line_messages').select('content').eq('line_user_id', id).eq('role', 'assistant').order('id', { ascending: false }).range(1, 1);
+  return data?.[0]?.content || '';
 }
 
 async function lastBotText(db: ReturnType<typeof sbAdmin>, id: string) {
@@ -254,7 +262,7 @@ async function editorIntake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: st
     return [text(`ขอบคุณค่ะคุณ${u.full_name} 😊 ขั้นตอนถัดไป ตอบแบบสอบถามสั้นๆ ใช้เวลาไม่เกิน 5 นาที เพื่อเก็บข้อมูลไว้ประเมินผลงานและการว่าจ้างในอนาคตนะคะ`), nextStepCard('editor')];
   };
 
-  if (DONE_WORD.test(msg)) {
+  if (DONE_WORD.test(msg) || (!editorNext(u) && EDITOR_DONE.test(msg.trim()))) {
     if (!u.email) return [text(ASK_EMAIL)];
     return (await matchEditorForm(db, u, u.email)).map(t => text(t));
   }
@@ -291,7 +299,15 @@ async function matchEditorForm(db: ReturnType<typeof sbAdmin>, u: LineUser, emai
     return ['ได้รับข้อมูลแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ภายใน 1-3 วัน ในแชทนี้นะคะ ขอบคุณค่า'];
   }
   const ph = phoneDigits(u.phone || '');
-  const row = f.rows.find(r => r.email === email) || (ph ? f.rows.find(r => phoneDigits(r.phone) === ph) : undefined);
+  const find = (rows: typeof f.rows) => rows.find(r => r.email === email) || (ph ? rows.find(r => phoneDigits(r.phone) === ph) : undefined);
+  let row = find(f.rows);
+  // Google Sheets can take a few seconds to show a just-sent form: look again before answering.
+  for (const wait of [5000, 8000]) {
+    if (row) break;
+    await new Promise(r => setTimeout(r, wait));
+    const again = await formRows(db);
+    if (again.ok) row = find(again.rows);
+  }
   if (!row) {
     // Second miss in a row: let it through for the team to check, so no one gets stuck.
     if (!(await lastBotText(db, u.line_user_id)).startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')) return [NOT_FOUND(email)];
