@@ -33,7 +33,7 @@ export default function LineAdmin() {
   const byRole = useMemo(() => (users || []).filter(u => role === 'all' || (role === 'none' ? !u.role : u.role === role)), [users, role]);
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return byRole.filter(u => (status === 'all' || u.status === status || (status === 'attention' && u.needs_attention)) &&
+    return byRole.filter(u => (status === 'all' || u.status === status || (status === 'attention' && u.needs_attention) || (status === 'problem' && isProblem(u))) &&
       (!s || [u.full_name, u.display_name, u.phone, u.email, u.position].some(x => (x || '').toLowerCase().includes(s))));
   }, [byRole, status, q]);
   const count = (st: string) => byRole.filter(u => u.status === st).length;
@@ -65,6 +65,7 @@ export default function LineAdmin() {
       <div className="row w" style={{ gap: 8 }}>
         <input className="in-t" style={{ maxWidth: 320 }} placeholder="ค้นหา ชื่อ เบอร์ อีเมล ตำแหน่ง" value={q} onChange={e => setQ(e.target.value)} />
         <button className={'btn sm' + (status === 'attention' ? ' p' : '')} onClick={() => setStatus(status === 'attention' ? 'all' : 'attention')}>รอทีมตอบ ({byRole.filter(u => u.needs_attention).length})</button>
+        <button className={'btn sm' + (status === 'problem' ? ' p' : '')} onClick={() => setStatus(status === 'problem' ? 'all' : 'problem')}>มีปัญหา ({byRole.filter(isProblem).length})</button>
         <select className="in-t" style={{ maxWidth: 180 }} value={status} onChange={e => setStatus(e.target.value)} aria-label="สถานะ">
           <option value="all">ทุกสถานะ</option>
           {Object.keys(STATUS_TH).map(s => <option key={s} value={s}>{STATUS_TH[s]}</option>)}
