@@ -54,8 +54,37 @@ export const rowPatch = (r: FormRow) => ({
   ...(/^https?:\/\//.test(r.portfolio) ? { portfolio_url: r.portfolio.slice(0, 500) } : {})
 });
 
-/** Apps Script pasted into the responses sheet (Extensions → Apps Script), deployed as a web app. */
-export const APPS_SCRIPT = (key: string) => `const KEY = '${key}';
+/**
+ * New responses → the LINE person who is applying right now. Only links when exactly one editor
+ * started applying around that time (otherwise the admin picks on the person page). Returns how many were linked.
+ */
+export async function autoLink(db: SupabaseClient, rows?: FormRow[]): Promise<number> {
+  const list = rows || (await formRows(db)).rows;
+  const since = Date.now() - 3 * 864e5;
+  const fresh = list.filter(r => r.ts >= since && r.email).reverse(); // oldest first
+  if (!fresh.length) return 0;
+  const { data: claimed } = await db.from('line_users').select('email').in('email', fresh.map(r => r.email));
+  const taken = new Set((claimed || []).map(c => c.email));
+  const { data: pending } = await db.from('line_users').select('line_user_id, status_changed_at, created_at')
+    .eq('role', 'editor').in('status', ['new', 'applying']).eq('email', '').gte('created_at', new Date(since - 30 * 864e5).toISOString());
+  const used = new Set<string>(); let n = 0;
+  for (const r of fresh) {
+    if (taken.has(r.email)) continue;
+    const at = (p: { status_changed_at: string | null; created_at: string }) => +new Date(p.status_changed_at || p.created_at);
+    const c = (pending || []).filter(p => !used.has(p.line_user_id) && at(p) <= r.ts + 5 * 60e3 && at(p) >= r.ts - 24 * 3600e3);
+    if (c.length !== 1) continue;
+    await db.from('line_users').update(rowPatch(r)).eq('line_user_id', c[0].line_user_id);
+    used.add(c[0].line_user_id); taken.add(r.email); n++;
+  }
+  return n;
+}
+
+/**
+ * Apps Script pasted into the responses sheet (Extensions → Apps Script), deployed as a web app.
+ * doGet: read only (key required). onSubmit: tells HOOSE a new response arrived (run setup() once to add the trigger).
+ */
+export const APPS_SCRIPT = (key: string, hook: string) => `const KEY = '${key}';
+const HOOK = '${hook}';
 function doGet(e) {
   const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
   if (!e || !e.parameter || e.parameter.key !== KEY) return out({ error: 'key' });
@@ -67,4 +96,11 @@ function doGet(e) {
   const rows = sh.getRange(from, 1, len, c).getDisplayValues();
   const ts = sh.getRange(from, 1, len, 1).getValues().map(r => r[0] instanceof Date ? r[0].getTime() : 0);
   return out({ headers, rows, ts });
+}
+function onSubmit() {
+  UrlFetchApp.fetch(HOOK, { method: 'post', contentType: 'application/json', payload: JSON.stringify({ key: KEY }), muteHttpExceptions: true });
+}
+function setup() {
+  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('onSubmit').forSpreadsheet(SpreadsheetApp.getActive()).onFormSubmit().create();
 }`;
