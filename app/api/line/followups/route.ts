@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { getSetting } from '@/lib/settings';
 import { push, text } from '@/lib/line';
+import { formRows, type FormRow } from '@/lib/gform';
 
 // Called every minute by Supabase pg_cron (x-cron-key = app_settings.cron_key).
 // People who started applying but have not finished get a short nudge:
@@ -15,7 +16,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
-type U = { line_user_id: string; display_name: string; full_name: string; role: string | null; status: string; position: string; portfolio_url: string; created_at: string; profile_id: string | null; interview_booked_at: string | null };
+type U = { line_user_id: string; display_name: string; full_name: string; role: string | null; status: string; position: string; portfolio_url: string; created_at: string; profile_id: string | null; interview_booked_at: string | null; status_changed_at: string | null };
 
 function progress(u: U) {
   const tick = (ok: boolean, label: string) => `${ok ? '[เรียบร้อย]' : '[ยังไม่ครบ]'} ${label}`;
@@ -37,12 +38,16 @@ function nextStep(u: U) {
 }
 
 /** The re-ask sent 10 minutes after the bot's last request, or '' when nothing is waiting on them. */
-function reAsk(u: U, name: string, lastBot = '') {
+function reAsk(u: U, name: string, lastBot = '', formSeen: boolean | null = null) {
   const who = name ? `คุณ${name} ` : '';
   if (['new', 'applying'].includes(u.status)) {
     if (!u.role) return '';
     if (u.role === 'editor') return lastBot.startsWith('ขอบคุณค่ะ 🙏 กรุณาพิมพ์อีเมล') || lastBot.startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')
-      ? 'กรุณาพิมพ์อีเมลที่คุณใช้กรอกใบสมัคร (Google Form) ในแชทนี้ค่ะ' : nextStep(u);
+      ? 'กรุณาพิมพ์อีเมลที่คุณใช้กรอกใบสมัคร (Google Form) ในแชทนี้ค่ะ'
+      // Checked against the form responses: a new one arrived after they started → ask them to type เสร็จสิ้น.
+      : formSeen === true ? `ได้รับฟอร์มใบสมัครใหม่เข้ามาแล้วค่ะ ถ้า${who}ส่งฟอร์มเรียบร้อยแล้ว พิมพ์ "เสร็จสิ้น" ในแชทนี้ได้เลยค่ะ 😊`
+      : formSeen === false ? `ยังไม่ได้รับใบสมัครของ${who || 'คุณ'}ค่ะ กรุณากดปุ่ม "กรอกใบสมัคร" ในการ์ดด้านบน กรอกให้ครบแล้วกดส่ง จากนั้นพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`
+      : nextStep(u);
     return u.portfolio_url ? `หาก${who}ส่งผลงานครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ` : nextStep(u);
   }
   if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดคุย" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
@@ -57,7 +62,7 @@ export async function POST(req: Request) {
   if (!key || req.headers.get('x-cron-key') !== key) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
 
   const now = Date.now();
-  const { data: people } = await db.from('line_users').select('line_user_id, display_name, full_name, role, status, position, portfolio_url, created_at, profile_id, interview_booked_at')
+  const { data: people } = await db.from('line_users').select('line_user_id, display_name, full_name, role, status, position, portfolio_url, created_at, profile_id, interview_booked_at, status_changed_at')
     .in('status', ['new', 'applying', 'interview', 'onboarding', 'approved']).eq('following', true).gte('created_at', new Date(now - 60 * DAY).toISOString());
   if (!people?.length) return NextResponse.json({ ok: true, sent: 0 });
   const ids = people.map(p => p.line_user_id);
@@ -67,6 +72,7 @@ export async function POST(req: Request) {
   ]);
   const done = new Set((sent || []).map(r => `${r.line_user_id}|${r.clickup_task_id}`));
   let count = 0;
+  let sheet: { ok: boolean; rows: FormRow[]; taken: Set<string> } | null = null;
 
   for (const u of people as U[]) {
     const mine = (msgs || []).filter(m => m.line_user_id === u.line_user_id); // newest first
@@ -80,7 +86,20 @@ export async function POST(req: Request) {
     // 10 minutes: the bot's last message asked them to do something and they have not answered.
     if (last && last.role === 'assistant' && now - +new Date(last.created_at) >= 10 * MIN && now - +new Date(last.created_at) < HOUR) {
       const k = `10m@${last.id}`;
-      const b = reAsk(u, name, String((last as { content?: string }).content || ''));
+      let seen: boolean | null = null;
+      if (u.role === 'editor' && ['new', 'applying'].includes(u.status)) {
+        // Look at the form responses once per run: any new, unconfirmed response since this person started?
+        if (!sheet) {
+          const f = await formRows(db);
+          const { data: claimed } = await db.from('line_users').select('email').neq('email', '');
+          sheet = { ok: f.ok, rows: f.rows, taken: new Set((claimed || []).map(c => c.email)) };
+        }
+        if (sheet.ok) {
+          const since = +new Date(u.status_changed_at || u.created_at) - 5 * MIN;
+          seen = sheet.rows.some(r => r.ts >= since && !!r.email && !sheet!.taken.has(r.email));
+        }
+      }
+      const b = reAsk(u, name, String((last as { content?: string }).content || ''), seen);
       if (b && !done.has(`${u.line_user_id}|${k}`)) { keyName = k; body = b; }
     }
     // 1 / 3 / 5 days after their last message (or after adding us as a friend).
