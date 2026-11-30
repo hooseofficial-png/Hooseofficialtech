@@ -86,6 +86,8 @@ export default function LineApplicant({ params }: { params: { id: string } }) {
         </div>
       </section>
 
+      {u.role === 'editor' && <FormAnswers id={params.id} email={String(u.email || '')} onAttach={load} />}
+
       <section className="card">
         <h2>เปลี่ยนสถานะ</h2>
         <div className="row w" style={{ gap: 8 }}>
@@ -157,5 +159,45 @@ export default function LineApplicant({ params }: { params: { id: string } }) {
         )}
       </section>
     </AdminShell>
+  );
+}
+
+type FRow = { ts: number; name: string; email: string; portfolio: string; answers: { q: string; a: string }[]; matched: { id: string; name: string } | null };
+/** This editor's Google Form answers (from the responses sheet), or pick their response if it wasn't matched. */
+function FormAnswers({ id, email, onAttach }: { id: string; email: string; onAttach: () => void }) {
+  const [d, setD] = useState<{ ok: boolean; configured: boolean; error: string; rows: FRow[] } | null>(null);
+  const [sel, setSel] = useState(''); const [busy, setBusy] = useState(false);
+  useEffect(() => { fetch('/api/admin/gform').then(r => r.json()).then(setD); }, [email]);
+  if (!d) return null;
+  const row = email ? d.rows.find(r => r.email === email.toLowerCase()) : undefined;
+  const free = d.rows.filter(r => !r.matched);
+  async function attach() {
+    setBusy(true);
+    const r = await fetch(`/api/admin/line/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ form_ts: Number(sel) }) });
+    const j = await r.json().catch(() => ({})); setBusy(false);
+    toast(r.ok ? 'ผูกใบสมัครแล้ว' : (j.error || 'ไม่สำเร็จ')); if (r.ok) onAttach();
+  }
+  return (
+    <section className="card">
+      <h2>คำตอบใน Google Form</h2>
+      {!d.ok ? <span className="mut">{d.configured ? `อ่านชีตไม่ได้: ${d.error}` : 'ยังไม่ได้เชื่อม Google Sheets · ตั้งค่าที่หน้า รับสมัคร → Pipeline'}</span>
+        : row ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+            {row.answers.map((x, i) => (
+              <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                <span className="mut" style={{ fontSize: 12 }}>{x.q}</span>
+                {/^https?:\/\//.test(x.a) ? <a href={x.a.split(/[\s,]+/)[0]} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600, wordBreak: 'break-all' }}>{x.a}</a> : <span style={{ whiteSpace: 'pre-wrap' }}>{x.a}</span>}
+              </div>))}
+          </div>
+        : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <span className="mut">ยังไม่พบใบสมัครของคนนี้ · เลือกใบสมัครที่ยังไม่ผูก LINE</span>
+            <div className="row" style={{ gap: 6 }}>
+              <select className="in-t" value={sel} onChange={e => setSel(e.target.value)} aria-label="เลือกใบสมัคร">
+                <option value="">— เลือกใบสมัคร —</option>
+                {free.map(r => <option key={r.ts} value={r.ts}>{(r.name || r.email || 'ไม่ทราบชื่อ') + ' · ' + fmt(new Date(r.ts).toISOString())}</option>)}
+              </select>
+              <button className="btn p sm" disabled={!sel || busy} onClick={attach}>ใช้ใบสมัครนี้</button>
+            </div>
+          </div>}
+    </section>
   );
 }

@@ -3,6 +3,7 @@ import { sbAdmin } from '@/lib/supabase/server';
 import { getProfile, lineConfigured, reply, signLink, splitReply, startLoading, text, verifySignature, type LineMessage } from '@/lib/line';
 import { ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, applyRoleCard, nextStepCard, resultCard, staffLoginCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
 import { claimProject } from '@/lib/editing-engine';
+import { formRows, rowPatch } from '@/lib/gform';
 import { answer, isMember, sorryFor, type LineUser } from '@/lib/line-agent';
 
 // HOOSE Official LINE OA webhook.
@@ -83,17 +84,13 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     // First question on the welcome card: HOOSE team member, or here to apply?
     if (q.get('action') === 'who') {
       const staff = q.get('v') === 'staff';
-      await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: staff ? 'เข้าสู่ระบบ HOOSE' : 'สมัครงาน' });
-      await reply(ev.replyToken, [staff ? staffLoginCard(signLink(userId)) : applyRoleCard()]);
+      await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: staff ? 'เข้าสู่ระบบ HOOSE' : 'สมัครนักตัดต่อ' });
+      if (staff) { await reply(ev.replyToken, [staffLoginCard(signLink(userId))]); return; }
+      await pickRole(db, u, 'editor', ev.replyToken);
       return;
     }
     if (q.get('action') === 'role' && ['editor', 'crew', 'manager'].includes(q.get('v') || '')) {
-      const role = q.get('v')!;
-      const status = ['new', 'applying'].includes(u.status) ? 'applying' : u.status;
-      await db.from('line_users').update({ role, status }).eq('line_user_id', userId);
-      const nu = { ...u, role, status };
-      const first = role === 'crew' && ['new', 'applying'].includes(status) ? text(crewPrompt(nu)) : nextStepCard(role);
-      await reply(ev.replyToken, [first]);
+      await pickRole(db, u, q.get('v')!, ev.replyToken);
     }
     if (q.get('action') === 'oc') await openCallAnswer(db, u, q, ev.replyToken);
     if (q.get('action') === 'ed') await claimEditing(db, u, q.get('c') || '', ev.replyToken);
@@ -175,8 +172,47 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
   }
 }
 
+/** Role chosen (welcome "สมัครนักตัดต่อ", or the position card): start that application. */
+async function pickRole(db: ReturnType<typeof sbAdmin>, u: LineUser, role: string, replyToken: string) {
+  const fresh = ['new', 'applying'].includes(u.status);
+  const status = fresh ? 'applying' : u.status;
+  await db.from('line_users').update({ role, status, ...(fresh ? { status_changed_at: new Date().toISOString() } : {}) }).eq('line_user_id', u.line_user_id);
+  const nu = { ...u, role, status };
+  await reply(replyToken, [role === 'crew' && fresh ? text(crewPrompt(nu)) : nextStepCard(role)]);
+}
+
+const FORM_MISSING = 'ยังไม่พบใบสมัครของคุณใน Google Form ค่ะ กรุณากดปุ่ม "กรอกใบสมัคร" กรอกให้ครบแล้วกดส่ง จากนั้นพิมพ์ "เสร็จสิ้น" อีกครั้งค่ะ';
+
+/** Editor typed "เสร็จสิ้น": find their Google Form response (newest one since they started, not someone else's). */
+async function finishEditor(db: ReturnType<typeof sbAdmin>, u: LineUser): Promise<string[]> {
+  const f = await formRows(db);
+  const now = new Date().toISOString();
+  const { data: me } = await db.from('line_users').select('created_at, status_changed_at').eq('line_user_id', u.line_user_id).single();
+  const start = Math.min(+new Date(me?.created_at || now), +new Date(me?.status_changed_at || now)) - 2 * 3600e3;
+  const fresh = f.rows.filter(r => r.ts >= start);
+  const emails = fresh.map(r => r.email).filter(Boolean);
+  const { data: taken } = emails.length
+    ? await db.from('line_users').select('email').in('email', emails).neq('line_user_id', u.line_user_id)
+    : { data: [] as { email: string }[] };
+  const used = new Set((taken || []).map(t => t.email));
+  const row = fresh.find(r => !r.email || !used.has(r.email));
+  const patch: Record<string, unknown> = { status: 'applied', applied_at: now, status_changed_at: now };
+  if (row) Object.assign(patch, rowPatch(row));
+  else if (f.ok) {
+    // Asked once already and still nothing: let it through and let the team check, so no one gets stuck.
+    const { data: last } = await db.from('line_messages').select('content').eq('line_user_id', u.line_user_id).eq('role', 'assistant').order('id', { ascending: false }).limit(1).maybeSingle();
+    if (last?.content !== FORM_MISSING) return [FORM_MISSING];
+    Object.assign(patch, { needs_attention: true, attention_at: now, attention_note: 'พิมพ์เสร็จสิ้นแล้ว แต่ไม่พบใบสมัครใน Google Form' });
+  } else {
+    Object.assign(patch, { needs_attention: true, attention_at: now, attention_note: f.configured ? 'อ่าน Google Sheets ไม่ได้ ตรวจใบสมัครเอง' : 'ยังไม่ได้เชื่อม Google Sheets ตรวจใบสมัครเอง' });
+  }
+  await db.from('line_users').update(patch).eq('line_user_id', u.line_user_id);
+  u.status = 'applied';
+  const name = row?.name || u.full_name || '';
+  return [`ได้รับใบสมัครของคุณ${name}เรียบร้อยแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ในแชทนี้นะคะ`];
+}
+
 const BEST_WORK_CREW = 'กรุณาส่งลิงก์ผลงานในกองถ่ายที่ดีที่สุดของคุณ (Google Drive, YouTube, Vimeo หรือ Portfolio) ค่ะ ' + FINISH_HINT;
-const BEST_WORK_EDITOR = 'กรุณาส่งลิงก์ผลงานตัดต่อที่ดีที่สุดของคุณ (Google Drive, YouTube, Vimeo หรือ Portfolio) ค่ะ ' + FINISH_HINT;
 
 /** What to ask a crew applicant next (never asks again for something already given). */
 function crewPrompt(u: LineUser) {
@@ -193,6 +229,13 @@ function crewPrompt(u: LineUser) {
 async function intake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: string): Promise<string[] | null> {
   if (!['editor', 'crew'].includes(u.role || '') || !['new', 'applying'].includes(u.status)) return null;
   const ready = (x: LineUser) => !!x.portfolio_url && (u.role === 'editor' || (!!x.full_name && !!x.position));
+
+  // Editors apply in the Google Form (portfolio link included); "เสร็จสิ้น" picks it up from the sheet.
+  if (u.role === 'editor') {
+    if (DONE_WORD.test(msg)) return finishEditor(db, u);
+    if (URL_RE.test(msg)) return ['รับทราบค่ะ กรุณาใส่ลิงก์ผลงานในใบสมัคร (Google Form) เมื่อกดส่งฟอร์มแล้ว พิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ'];
+    return null;
+  }
 
   // "เสร็จสิ้น" (or เรียบร้อย): the applicant says they have sent everything.
   if (DONE_WORD.test(msg)) {
@@ -218,7 +261,7 @@ async function intake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: string):
     ? 'ได้รับลิงก์เพิ่มแล้วค่ะ ' + FINISH_HINT
     : 'ได้รับลิงก์ผลงานแล้วค่ะ ส่งเพิ่มได้ เมื่อครบแล้วกรุณาพิมพ์ "เสร็จสิ้น" ค่ะ'];
   if (u.role === 'crew') return [crewPrompt(next)];
-  return [BEST_WORK_EDITOR];
+  return null;
 }
 
 /** Open Call button: save the answer. The HOOSE team confirms from the dashboard, then the party code is sent. */

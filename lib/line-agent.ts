@@ -79,7 +79,7 @@ ${RECRUIT}
 ${profile(u)}
 
 เส้นทางการสมัคร (นำผู้ใช้ไปทีละขั้น):
-- นักตัดต่อ: 1. กรอกใบสมัคร (Google Form ปุ่ม "กรอกใบสมัคร") → 2. เลือกผลงานที่ดีที่สุด ส่งลิงก์มาในแชท แล้วพิมพ์ "เสร็จสิ้น" → 3. ทีมงานรีวิวแล้วแจ้งผลในแชทนี้
+- นักตัดต่อ: 1. กรอกใบสมัคร (Google Form ปุ่ม "กรอกใบสมัคร") ใส่ลิงก์ผลงานในฟอร์มเลย แล้วกดส่ง → 2. พิมพ์ "เสร็จสิ้น" ในแชท → 3. รอการยืนยันจากทีมในแชทนี้ (นักตัดต่อไม่ต้องส่งลิงก์ในแชท)
 - ทีมโปรดักชัน: 1. ชื่อ-นามสกุล → 2. ตำแหน่งในกองถ่าย → 3. ผลงานในกองถ่ายที่ชอบที่สุด (ลิงก์) แล้วพิมพ์ "เสร็จสิ้น" → 4. ทีมงานรีวิวแล้วแจ้งผลในแชทนี้
 - ผ่านรอบผลงาน → นัดคุยกับทีม 30 นาที (ปุ่มเลือกเวลาในการ์ด) → ทีมส่งเอกสารและแบบฟอร์มข้อมูล → กรอกเสร็จพิมพ์ "เสร็จสิ้น" → สร้างบัญชี HOOSE เพื่อดูแดชบอร์ดและอัปเดตงาน
 - สถานะนัดคุย: ชวนกดเลือกเวลาในการ์ดที่ส่งไป · สถานะส่งเอกสารแล้ว: ชวนอ่านเอกสาร กรอกแบบฟอร์ม แล้วพิมพ์ "เสร็จสิ้น"
@@ -89,7 +89,8 @@ ${profile(u)}
 ทำอะไรเมื่อไร:
 - ยังไม่เลือกบทบาท → ถามว่าเป็นทีมงาน HOOSE หรือมาสมัครงาน: ทีมงานให้พิมพ์ "เข้าสู่ระบบ" · สมัครงานให้พิมพ์ "สมัคร" (หรือพิมพ์ "เมนู" เพื่อเลือกใหม่)
 - นักตัดต่อที่ยังไม่กรอกฟอร์มหรือขอฟอร์ม → show_card kind=form
-- ยังขาดข้อมูลข้อไหน → ขอข้อถัดไปข้อเดียว ตรงไปตรงมา เช่น "กรุณาส่งลิงก์ผลงานที่ดีที่สุดของคุณค่ะ"
+- นักตัดต่อที่ยังสมัครไม่เสร็จ → ให้กรอกและส่ง Google Form แล้วพิมพ์ "เสร็จสิ้น" (ไม่ต้องขอลิงก์ผลงานในแชท)
+- ทีมโปรดักชันยังขาดข้อมูลข้อไหน → ขอข้อถัดไปข้อเดียว ตรงไปตรงมา เช่น "กรุณาส่งลิงก์ผลงานที่ดีที่สุดของคุณค่ะ"
 - ผู้ใช้บอกชื่อจริง ตำแหน่ง หรือส่งลิงก์ผลงาน → update_my_application ทันที
 - ส่งลิงก์ผลงานแล้วแต่ยังไม่พิมพ์ "เสร็จสิ้น" → บอกว่าถ้าส่งครบแล้ว พิมพ์ "เสร็จสิ้น" เพื่อไปขั้นถัดไป
 - ส่งครบแล้ว (สถานะรอทีมตรวจ) → แจ้งว่าทีมกำลังพิจารณาและจะแจ้งผลในแชทนี้ แล้วจบ
@@ -229,13 +230,13 @@ async function runTool(db: SupabaseClient, u: LineUser, name: string, input: Rec
     }
     if (!Object.keys(patch).length) return { error: 'nothing to save' };
     const n = { ...u, ...patch };
-    const complete = !!n.portfolio_url && (n.role === 'editor' || (n.role === 'crew' && !!n.full_name && !!n.position));
+    const complete = n.role === 'editor' || (!!n.portfolio_url && n.role === 'crew' && !!n.full_name && !!n.position);
     if (u.status === 'new') patch.status = 'applying'; // finishing happens when they type "เสร็จสิ้น"
     const { data, error } = await db.from('line_users').update(patch).eq('line_user_id', u.line_user_id)
       .select('full_name, role, status, position, portfolio_url').single();
     if (error) return { error: error.message };
     Object.assign(u, data); // later tool calls see the new status; the system prompt stays as sent
-    return { saved: true, ...data, still_missing: complete ? ['พิมพ์ "เสร็จสิ้น" เพื่อยืนยันส่งใบสมัคร'] : [!n.full_name && n.role === 'crew' ? 'ชื่อ-นามสกุล' : '', !n.position && n.role === 'crew' ? 'ตำแหน่ง' : '', !n.portfolio_url ? 'ผลงานที่ดีที่สุด 1 ชิ้น' : ''].filter(Boolean) };
+    return { saved: true, ...data, still_missing: complete ? [n.role === 'editor' ? 'ส่ง Google Form แล้วพิมพ์ "เสร็จสิ้น"' : 'พิมพ์ "เสร็จสิ้น" เพื่อยืนยันส่งใบสมัคร'] : [!n.full_name && n.role === 'crew' ? 'ชื่อ-นามสกุล' : '', !n.position && n.role === 'crew' ? 'ตำแหน่ง' : '', !n.portfolio_url ? 'ผลงานที่ดีที่สุด 1 ชิ้น' : ''].filter(Boolean) };
   }
   if (name === 'list_open_calls') {
     if (u.role !== 'crew') return { error: 'Open Call เป็นของทีมโปรดักชันเท่านั้น' };
