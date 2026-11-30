@@ -37,11 +37,12 @@ function nextStep(u: U) {
 }
 
 /** The re-ask sent 10 minutes after the bot's last request, or '' when nothing is waiting on them. */
-function reAsk(u: U, name: string) {
+function reAsk(u: U, name: string, lastBot = '') {
   const who = name ? `คุณ${name} ` : '';
   if (['new', 'applying'].includes(u.status)) {
     if (!u.role) return '';
-    if (u.role === 'editor') return nextStep(u);
+    if (u.role === 'editor') return lastBot.startsWith('ขอบคุณค่ะ 🙏 กรุณาพิมพ์อีเมล') || lastBot.startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')
+      ? 'กรุณาพิมพ์อีเมลที่คุณใช้กรอกใบสมัคร (Google Form) ในแชทนี้ค่ะ' : nextStep(u);
     return u.portfolio_url ? `หาก${who}ส่งผลงานครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ` : nextStep(u);
   }
   if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดคุย" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
@@ -61,7 +62,7 @@ export async function POST(req: Request) {
   if (!people?.length) return NextResponse.json({ ok: true, sent: 0 });
   const ids = people.map(p => p.line_user_id);
   const [{ data: msgs }, { data: sent }] = await Promise.all([
-    db.from('line_messages').select('id, line_user_id, role, created_at').in('line_user_id', ids).gte('created_at', new Date(now - 8 * DAY).toISOString()).order('id', { ascending: false }),
+    db.from('line_messages').select('id, line_user_id, role, content, created_at').in('line_user_id', ids).gte('created_at', new Date(now - 8 * DAY).toISOString()).order('id', { ascending: false }),
     db.from('line_reminders').select('line_user_id, clickup_task_id').eq('kind', 'nudge').in('line_user_id', ids)
   ]);
   const done = new Set((sent || []).map(r => `${r.line_user_id}|${r.clickup_task_id}`));
@@ -79,7 +80,7 @@ export async function POST(req: Request) {
     // 10 minutes: the bot's last message asked them to do something and they have not answered.
     if (last && last.role === 'assistant' && now - +new Date(last.created_at) >= 10 * MIN && now - +new Date(last.created_at) < HOUR) {
       const k = `10m@${last.id}`;
-      const b = reAsk(u, name);
+      const b = reAsk(u, name, String((last as { content?: string }).content || ''));
       if (b && !done.has(`${u.line_user_id}|${k}`)) { keyName = k; body = b; }
     }
     // 1 / 3 / 5 days after their last message (or after adding us as a friend).

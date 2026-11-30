@@ -55,29 +55,19 @@ export const rowPatch = (r: FormRow) => ({
 });
 
 /**
- * New responses → the LINE person applying at that time: the editor who most recently started applying
- * (up to 3 hours before the response) and has no response yet. Responses are paired oldest first, so
- * applicants who start one after another get their own. The admin can re-pick on the person page.
- * Returns how many were linked.
+ * New responses → fill in the LINE person who already confirmed that exact email (never matched by timing).
+ * Returns how many were updated.
  */
 export async function autoLink(db: SupabaseClient, rows?: FormRow[]): Promise<number> {
-  const list = rows || (await formRows(db)).rows;
-  const since = Date.now() - 3 * 864e5;
-  const fresh = list.filter(r => r.ts >= since && r.email).reverse(); // oldest first
-  if (!fresh.length) return 0;
-  const { data: claimed } = await db.from('line_users').select('email').in('email', fresh.map(r => r.email));
-  const taken = new Set((claimed || []).map(c => c.email));
-  const { data: pending } = await db.from('line_users').select('line_user_id, status_changed_at, created_at')
-    .eq('role', 'editor').in('status', ['new', 'applying']).eq('email', '').gte('created_at', new Date(since - 30 * 864e5).toISOString());
-  const at = (p: { status_changed_at: string | null; created_at: string }) => +new Date(p.status_changed_at || p.created_at);
-  const used = new Set<string>(); let n = 0;
-  for (const r of fresh) {
-    if (taken.has(r.email)) continue;
-    const c = (pending || []).filter(p => !used.has(p.line_user_id) && at(p) <= r.ts + 5 * 60e3 && at(p) >= r.ts - 3 * 3600e3)
-      .sort((a, b) => at(b) - at(a))[0];
-    if (!c) continue;
-    await db.from('line_users').update(rowPatch(r)).eq('line_user_id', c.line_user_id);
-    used.add(c.line_user_id); taken.add(r.email); n++;
+  const list = (rows || (await formRows(db)).rows).filter(r => r.email);
+  if (!list.length) return 0;
+  const { data: people } = await db.from('line_users').select('line_user_id, email, portfolio_url').eq('role', 'editor').in('email', list.map(r => r.email));
+  let n = 0;
+  for (const p of people || []) {
+    if (p.portfolio_url) continue;
+    const r = list.find(x => x.email === p.email);
+    if (!r) continue;
+    await db.from('line_users').update(rowPatch(r)).eq('line_user_id', p.line_user_id); n++;
   }
   return n;
 }

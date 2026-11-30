@@ -189,7 +189,7 @@ function FormAnswers({ id, email, onAttach }: { id: string; email: string; onAtt
               </div>))}
           </div>
         : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <span className="mut">ยังไม่พบใบสมัครของคนนี้ · เลือกใบสมัครที่ยังไม่ผูก LINE</span>
+            <span className="mut">ยังไม่ได้ยืนยันอีเมลใน LINE · ถ้ารู้ว่าเป็นใบสมัครไหน เลือกผูกเองได้ (ตรวจชื่อและอีเมลให้ตรงก่อน)</span>
             <div className="row" style={{ gap: 6 }}>
               <select className="in-t" value={sel} onChange={e => setSel(e.target.value)} aria-label="เลือกใบสมัคร">
                 <option value="">— เลือกใบสมัคร —</option>
