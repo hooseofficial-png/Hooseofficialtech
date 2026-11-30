@@ -6,7 +6,7 @@ import { formRows, type FormRow } from '@/lib/gform';
 
 // Called every minute by Supabase pg_cron (x-cron-key = app_settings.cron_key).
 // People who started applying but have not finished get a short nudge:
-//  • 10 minutes after the bot asked them to do a step and they went quiet: ask once more
+//  • 15 minutes and again 1 h 30 min after they went quiet in the middle of a step: ask once more each time
 //    (portfolio link, book the interview, read documents + data form, create the HOOSE account),
 //    always ending with: เสร็จแล้วพิมพ์ "เสร็จสิ้น"
 //  • 1, 3 and 5 days after their last message, with their progress (applicants only)
@@ -16,6 +16,8 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+/** 15 min / 1 h 30 min nudges only for silences that start after this change went live (no burst to older chats). */
+const NEW_NUDGES_FROM = Date.parse('2026-11-30T14:30:00Z');
 type U = { line_user_id: string; display_name: string; full_name: string; email: string; phone: string; role: string | null; status: string; position: string; portfolio_url: string; created_at: string; profile_id: string | null; interview_booked_at: string | null; status_changed_at: string | null };
 
 function progress(u: U) {
@@ -94,9 +96,11 @@ export async function POST(req: Request) {
     const name = u.full_name || u.display_name || '';
     let keyName = ''; let body = '';
 
-    // 10 minutes: the bot's last message asked them to do something and they have not answered.
-    if (last && last.role === 'assistant' && now - +new Date(last.created_at) >= 10 * MIN && now - +new Date(last.created_at) < HOUR) {
-      const k = `10m@${last.id}`;
+    // 15 min, then 1 h 30 min, after they went quiet mid-step (the bot spoke last): ask again so the application starts for real.
+    const quiet = now - anchorAt;
+    const stage = quiet >= 90 * MIN && quiet < DAY ? '90m' : quiet >= 15 * MIN && quiet < 90 * MIN ? '15m' : '';
+    if (last && last.role === 'assistant' && stage && anchorAt >= NEW_NUDGES_FROM) {
+      const k = `${stage}@${anchorId}`;
       let seen: boolean | null = null;
       if (u.role === 'editor' && ['new', 'applying'].includes(u.status)) {
         // Look at the form responses once per run: any new, unconfirmed response since this person started?
@@ -110,7 +114,8 @@ export async function POST(req: Request) {
           seen = sheet.rows.some(r => r.ts >= since && !!r.email && !sheet!.taken.has(r.email));
         }
       }
-      const b = reAsk(u, name, String((last as { content?: string }).content || ''), seen);
+      let b = reAsk(u, name, String((last as { content?: string }).content || ''), seen);
+      if (b && stage === '90m') b = `${name ? 'คุณ' + name + ' ' : ''}ยังอยู่ไหมคะ 😊 ` + b.replace(/^(สวัสดีค่ะ)?คุณ\S*\s*😊\s*/, '');
       if (b && !done.has(`${u.line_user_id}|${k}`)) { keyName = k; body = b; }
     }
     // 1 / 3 / 5 days after their last message (or after adding us as a friend).
@@ -130,7 +135,7 @@ export async function POST(req: Request) {
       // Mark both the question and the nudge itself as handled, so a nudge never triggers another nudge.
       await db.from('line_reminders').insert([
         { line_user_id: u.line_user_id, clickup_task_id: keyName, kind: 'nudge' },
-        ...(row ? [{ line_user_id: u.line_user_id, clickup_task_id: `10m@${row.id}`, kind: 'nudge' }] : [])
+        ...(row ? [{ line_user_id: u.line_user_id, clickup_task_id: `nudge@${row.id}`, kind: 'nudge' }] : [])
       ]);
       count++;
     } catch (e) { console.error('followup', u.line_user_id, (e as Error).message); }

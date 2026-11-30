@@ -10,7 +10,7 @@ import { clickupIdFor } from './editing';
 export type LineUser = {
   line_user_id: string; display_name: string; full_name: string; role: string | null; status: string;
   position: string; portfolio_url: string; phone?: string; email?: string; memory?: string;
-  survey?: Record<string, string | string[]>; survey_done_at?: string | null; profile_id?: string | null; interview_booked_at?: string | null;
+  survey?: Record<string, string | string[]>; survey_done_at?: string | null; profile_id?: string | null; interview_booked_at?: string | null; bot_paused?: boolean;
 };
 
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
@@ -216,7 +216,7 @@ async function runTool(db: SupabaseClient, u: LineUser, name: string, input: Rec
   }
   if (name === 'ask_team') {
     const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '';
-    const { error } = await db.from('line_users').update({ needs_attention: true, attention_note: note, attention_at: new Date().toISOString() }).eq('line_user_id', u.line_user_id);
+    const { error } = await db.from('line_users').update({ needs_attention: true, attention_note: 'มีปัญหา · รอทีมตอบ: ' + note, attention_at: new Date().toISOString() }).eq('line_user_id', u.line_user_id);
     return error ? { error: error.message } : { sent_to_team: true };
   }
   if (name === 'get_my_profile') {

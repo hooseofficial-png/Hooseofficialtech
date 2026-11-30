@@ -28,7 +28,7 @@ type LineEvent = {
 };
 
 const MENU = /^(เมนู|menu|เริ่มใหม่|start)$/i;
-const USER_COLS = 'line_user_id, display_name, full_name, phone, email, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at';
+const USER_COLS = 'line_user_id, display_name, full_name, phone, email, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at, bot_paused';
 const LOGIN = /^(เข้าสู่ระบบ|ล็อกอิน|login|sign ?in|ทีมงาน|ทีมงาน hoose)$/i;
 const APPLY = /^(สมัคร|ใบสมัคร|apply|liff|ฟอร์ม|ฟอร์มสมัคร)$/i;
 const STATUS = /^(สถานะ|สถานะของฉัน|สถานะงาน|status|เช็กสถานะ|เช็คสถานะ)$/i;
@@ -80,6 +80,14 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
   const u = await upsertUser(db, userId);
   await loading;
   if (!ev.replyToken) return;
+
+  // An admin took over this chat: น้องฮูส stays quiet, messages are still logged for the admin page.
+  if (u.bot_paused && (ev.type === 'message' || ev.type === 'postback')) {
+    const said = ev.type === 'message' ? (ev.message?.type === 'text' ? (ev.message.text || '').slice(0, 4000) : `[ส่ง${ev.message?.type || 'ไฟล์'}]`) : '[กดปุ่ม]';
+    await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: said });
+    await db.from('line_users').update({ needs_attention: true, attention_at: new Date().toISOString(), attention_note: 'แอดมินคุยเอง · มีข้อความใหม่: ' + said.slice(0, 120) }).eq('line_user_id', userId);
+    return;
+  }
 
   if (ev.type === 'follow') { await reply(ev.replyToken, [welcomeCard(u.display_name)]); return; }
 
@@ -158,9 +166,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
 
     // Editor applicants: contact details, then the form; matched by their own email.
     if (u.role === 'editor' && ['new', 'applying'].includes(u.status)) {
-      let ed = await editorIntake(db, u, msg);
-      if (ed) ed = await noRepeat(db, u, msg, ed, 0);
-      if (ed && !ed.length) { await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) }); return; }
+      const ed = await editorIntake(db, u, msg);
       if (ed) {
         await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) },
           { line_user_id: userId, role: 'assistant', content: ed.map(m => m.type === 'text' ? (m as { text: string }).text : '[การ์ดแบบสอบถาม]').join('\n') }]);
@@ -170,11 +176,8 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     }
 
     // Application intake: fixed steps, no AI needed.
-    let out = await intake(db, u, msg);
+    const out = await intake(db, u, msg);
     if (out) {
-      const kept = await noRepeat(db, u, msg, out.map(t => text(t)), 0);
-      if (!kept.length) { await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) }); return; }
-      out = kept.map(m => (m as { text: string }).text);
       await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) }, { line_user_id: userId, role: 'assistant', content: out.join('\n') }]);
       await reply(ev.replyToken, out.map(t => text(t)));
       return;
@@ -188,11 +191,11 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       // Logged for the team (Vercel logs + admin page); the user only sees a friendly line.
       const why = (e as Error).message;
       console.error('line agent failed', why);
-      await db.from('line_users').update({ needs_attention: true, attention_note: 'ผู้ช่วยตอบไม่ได้: ' + why.slice(0, 300), attention_at: new Date().toISOString() }).eq('line_user_id', userId);
+      await db.from('line_users').update({ needs_attention: true, attention_note: 'มีปัญหา · ผู้ช่วยตอบไม่ได้: ' + why.slice(0, 300), attention_at: new Date().toISOString() }).eq('line_user_id', userId);
     }
     // No real answer: the person got their next step; the team sees the chat flagged on the admin page.
     if (ans.fallback && !!u.role) await db.from('line_users').update({ needs_attention: true, attention_at: new Date().toISOString(),
-      attention_note: `น้องฮูสตอบไม่ได้: "${msg.slice(0, 120)}"` }).eq('line_user_id', userId);
+      attention_note: `มีปัญหา · น้องฮูสตอบไม่ได้: "${msg.slice(0, 120)}"` }).eq('line_user_id', userId);
     let msgs: LineMessage[] = splitReply(ans.text).map(t => text(t));
     msgs = await noRepeat(db, u, msg, msgs, 1); // the answer itself is already logged
     if (!msgs.length) return;
@@ -242,6 +245,33 @@ function editorNext(u: LineUser) {
   return '';
 }
 
+/** The same question in other words, when the bot would otherwise repeat itself word for word. */
+const ASK_AGAIN: Record<string, string> = {
+  [ASK_NAME]: 'ขอชื่อ-นามสกุลจริงอีกครั้งนะคะ พิมพ์มาได้เลย เช่น สมชาย ใจดี 😊',
+  [ASK_EMAIL_FIRST]: 'ขออีเมลส่วนตัวอีกครั้งนะคะ เช่น name@gmail.com (ใช้อีเมลเดียวกับตอนตอบแบบสอบถาม)',
+  [ASK_PHONE]: 'ขอเบอร์โทรที่ติดต่อได้อีกครั้งนะคะ เช่น 0812345678'
+};
+const CHAT_WORDS = /ครับ|ค่ะ|ขอบคุณ|ได้เลย|โอเค|ok|สวัสดี|สนใจ|สมัคร|งาน|ตัดต่อ|ฟอร์ม|แบบสอบถาม|เสร็จ|เรียบร้อย|ส่งแล้ว|ยังไม่|รอ|ไม่ได้|ทำไม|เฟส|ติดต่อ/i;
+const POLITE = /\s*(ครับผม|ครับ|คับ|ค่ะ|คะ|ค่า|นะคะ|นะครับ|จ้า|จ้ะ|ฮะ)\s*$/;
+/** Name / email / phone found anywhere in one message (only fields still missing). */
+function contactBits(msg: string, u: LineUser): Record<string, string> {
+  const out: Record<string, string> = {};
+  let rest = ' ' + msg.replace(/\n+/g, ' ') + ' ';
+  const em = rest.match(/[^\s@]+@[^\s@]+\.[a-z]{2,}/i);
+  if (em) { if (!u.email) out.email = cleanEmail(em[0]); rest = rest.replace(em[0], ' '); }
+  const pm = rest.match(/(?:\+?66|0)[\d\s-]{8,13}\d/);
+  if (pm && phoneDigits(pm[0])) { if (!u.phone) out.phone = phoneDigits(pm[0]); rest = rest.replace(pm[0], ' '); }
+  if (!u.full_name && !URL_RE.test(rest) && !QUESTION.test(rest) && !DONE_WORD.test(rest.trim())) {
+    let name = rest.replace(/[,:;|/]+/g, ' ').replace(/\s+/g, ' ').trim();
+    for (let i = 0; i < 2; i++) name = name.replace(POLITE, '').replace(/^(ชื่อ(?:จริง)?|ผม|ฉัน|ดิฉัน|หนู|เรา|นางสาว|นาง|นาย|น\.ส\.|คุณ)\s*/, '').trim();
+    // First name + surname (two words), letters only, short.
+    // First name + surname (two words), letters only, short; asked for now or typed with the email / phone; not chat words.
+    const askedName = editorNext(u) === ASK_NAME || !!out.email || !!out.phone;
+    if (askedName && /^[ก-๙a-z.'-]{2,}(\s+[ก-๙a-z.'-]{2,}){1,3}$/i.test(name) && name.length <= 80 && !CHAT_WORDS.test(name)) out.full_name = name.slice(0, 120);
+  }
+  return out;
+}
+
 const HOLD = 'รับทราบค่ะ 🙏 ทีม HOOSE จะช่วยตรวจสอบและตอบกลับในแชทนี้นะคะ';
 /**
  * Never send the same text twice: a text the bot already sent in the last 2 days is dropped, the chat is tagged
@@ -288,7 +318,8 @@ async function editorIntake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: st
   };
   const next = async (): Promise<LineMessage[]> => {
     const q = editorNext(u);
-    if (q) return [text(q)];
+    // Same question as the bot's last message (their answer wasn't understood): ask in other words, never go silent.
+    if (q) return [text(q === last || last.endsWith(q) ? (ASK_AGAIN[q] || q) : q)];
     return [text(`ขอบคุณค่ะคุณ${u.full_name} 😊 ขั้นตอนถัดไป ตอบแบบสอบถามสั้นๆ ใช้เวลาไม่เกิน 5 นาที เพื่อเก็บข้อมูลไว้ประเมินผลงานและการว่าจ้างในอนาคตนะคะ`), nextStepCard('editor')];
   };
 
@@ -296,23 +327,27 @@ async function editorIntake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: st
     if (!u.email) return [text(ASK_EMAIL)];
     return (await matchEditorForm(db, u, u.email)).map(t => text(t));
   }
+  // Contact details (name, email, phone): taken from ANY message, in any order, several at once —
+  // not only right after the bot asked (a re-ask / follow-up in between used to lose the answer).
+  if (editorNext(u)) {
+    const got = contactBits(msg, u);
+    if (got.email) {
+      const { data: other } = await db.from('line_users').select('line_user_id').eq('email', got.email).neq('line_user_id', u.line_user_id).limit(1);
+      if (other?.length) return [text('อีเมลนี้ถูกใช้สมัครกับบัญชี LINE อื่นแล้วค่ะ กรุณาพิมพ์อีเมลอื่น หรือติดต่อทีม HOOSE ค่ะ')];
+    }
+    if (Object.keys(got).length) { await save(got); return next(); }
+    const asked = editorNext(u);
+    if (asked === ASK_NAME && !QUESTION.test(msg) && !URL_RE.test(msg) && /[ก-๙a-z]{2,}/i.test(msg) && msg.length <= 80)
+      return [text('ขอชื่อและนามสกุลจริงด้วยนะคะ เว้นวรรคระหว่างชื่อกับนามสกุล เช่น สมชาย ใจดี 😊')];
+    if (asked === ASK_EMAIL_FIRST && /@/.test(msg)) return [text('รูปแบบอีเมลยังไม่ถูกต้องค่ะ ลองพิมพ์ใหม่อีกครั้ง เช่น name@gmail.com')];
+    if (asked === ASK_PHONE && /\d{5,}/.test(msg.replace(/[\s-]/g, ''))) return [text('เบอร์โทรต้องมี 10 หลักนะคะ เช่น 0812345678')];
+    if (QUESTION.test(msg)) return null; // a question: let the assistant answer it
+    return next();
+  }
   if (EMAIL_RE.test(cleanEmail(msg))) {
-    const email = cleanEmail(msg);
     // After the form: an email typed here is the one used in the form → match with it.
-    if (last.endsWith(ASK_EMAIL) || last.startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')) return (await matchEditorForm(db, u, email)).map(t => text(t));
-    const { data: other } = await db.from('line_users').select('line_user_id').eq('email', email).neq('line_user_id', u.line_user_id).limit(1);
-    if (other?.length) return [text('อีเมลนี้ถูกใช้สมัครกับบัญชี LINE อื่นแล้วค่ะ กรุณาพิมพ์อีเมลอื่น หรือติดต่อทีม HOOSE ค่ะ')];
-    await save({ email });
-    return next();
+    return (await matchEditorForm(db, u, cleanEmail(msg))).map(t => text(t));
   }
-  if (last.endsWith(ASK_NAME) && !u.full_name && msg.length <= 80 && !URL_RE.test(msg) && !QUESTION.test(msg)) {
-    await save({ full_name: msg.replace(/^(ชื่อ|ผม|ฉัน|ดิฉัน|หนู)\s*/, '').trim().slice(0, 120) });
-    return next();
-  }
-  if (last.endsWith(ASK_EMAIL_FIRST) && !u.email) return [text('รูปแบบอีเมลไม่ถูกต้องค่ะ กรุณาพิมพ์อีกครั้ง เช่น name@gmail.com')];
-  const ph = phoneDigits(msg);
-  if (ph && !u.phone) { await save({ phone: ph }); return next(); }
-  if (last.endsWith(ASK_PHONE) && !u.phone) return [text('รูปแบบเบอร์ไม่ถูกต้องค่ะ กรุณาพิมพ์เบอร์ 10 หลัก เช่น 0812345678')];
   if (URL_RE.test(msg)) return [text(editorNext(u) || 'รับทราบค่ะ กรุณาใส่ลิงก์ผลงานในใบสมัคร (Google Form) เมื่อกดส่งฟอร์มแล้ว พิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ')];
   return null;
 }

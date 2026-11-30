@@ -6,7 +6,7 @@ import { toast } from '@/lib/ui';
 import { NOTIFY, ROLE_TH, STATUS_CHIP, STATUS_TH, SURVEY_Q, fmt } from '@/lib/admin-ui';
 import { SURVEY_LABEL } from '@/lib/line-cards';
 
-type U = Record<string, string | number | boolean | null | object> & { line_user_id: string; status: string; note: string; memory: string; needs_attention: boolean; attention_note: string };
+type U = Record<string, string | number | boolean | null | object> & { line_user_id: string; status: string; note: string; memory: string; needs_attention: boolean; attention_note: string; bot_paused?: boolean };
 type M = { id: number; role: 'user' | 'assistant'; content: string; created_at: string };
 const ACTIONS = ['interview', 'onboarding', 'approved', 'rejected', 'active'];
 
@@ -66,9 +66,13 @@ export default function LineApplicant({ params }: { params: { id: string } }) {
       </section>
 
       {u.needs_attention && (
-        <div className="notice" role="status"><span>รอทีมตอบ: {u.attention_note}</span>
+        <div className="notice" role="status"><span>{/^มีปัญหา/.test(u.attention_note) ? '' : 'รอทีมตอบ: '}{u.attention_note}</span>
           <button className="btn sm" disabled={busy} onClick={() => save({ resolve: true }, 'ปิดเรื่องแล้ว')}>ตอบแล้ว</button></div>
       )}
+      <div className="notice" role="status" style={{ background: u.bot_paused ? '#EEF0FF' : undefined }}>
+        <span>{u.bot_paused ? 'แอดมินคุยเองอยู่ · น้องฮูสหยุดตอบแชทนี้ (ข้อความใหม่ยังขึ้นที่หน้านี้)' : 'น้องฮูสตอบแชทนี้อัตโนมัติ'}</span>
+        <button className={'btn sm' + (u.bot_paused ? ' p' : '')} disabled={busy} onClick={() => save({ bot_paused: !u.bot_paused }, u.bot_paused ? 'ให้น้องฮูสตอบต่อแล้ว' : 'หยุดน้องฮูสแล้ว · แอดมินคุยเองได้เลย')}>
+          {u.bot_paused ? 'ให้น้องฮูสตอบต่อ' : 'แอดมินคุยเอง (หยุดน้องฮูส)'}</button></div>
       <section className="card">
         <h2>ใบสมัคร</h2>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
