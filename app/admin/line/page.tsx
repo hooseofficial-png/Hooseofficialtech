@@ -121,7 +121,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
   const [pick, setPick] = useState<Record<number, string>>({});
   /** "ยืนยันผลงาน": attach this Google Form response to a LINE person, move to ตรวจผลงาน and tell them in LINE. */
   async function confirmForm(r: FRow) {
-    const id = r.matched?.id || pick[r.ts];
+    const id = r.matched?.id || pick[r.ts] || suggest(r);
     if (!id) { toast('เลือกแชท LINE ของผู้สมัครคนนี้ก่อน'); return; }
     const p = (users || []).find(x => x.line_user_id === id);
     const name = p?.full_name || r.name || p?.display_name || '';
@@ -135,6 +135,15 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
   }
   if (!users) return <div className="empty">กำลังโหลด…</div>;
   const candidates = users.filter(u => u.role === 'editor' && ['new', 'applying'].includes(u.status));
+  // Suggest the LINE chat with the same phone or (unique) full name as the form.
+  const nk = (x: string) => (x || '').toLowerCase().replace(/^\s*(นางสาว|นาง|นาย|น\.ส\.|คุณ|mr\.?|mrs\.?|ms\.?|miss)\s*/i, '').replace(/[\s.]/g, '');
+  const dg = (x: string) => (x || '').replace(/\D/g, '').replace(/^66/, '0');
+  const suggest = (r: FRow) => {
+    const byPhone = dg(r.phone).length >= 9 ? candidates.filter(c => dg(c.phone) === dg(r.phone)) : [];
+    if (byPhone.length === 1) return byPhone[0].line_user_id;
+    const byName = nk(r.name).length >= 4 ? candidates.filter(c => nk(c.full_name) === nk(r.name)) : [];
+    return byName.length === 1 ? byName[0].line_user_id : '';
+  };
   const since = (u: U) => { const t = u.status === 'applied' ? u.applied_at : u.status_changed_at; return t ? fmt(t) : ''; };
   const actions = (u: U) => {
     const b = !!busy;
@@ -170,11 +179,11 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                 {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" className="ell" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ดูผลงาน</a>}
                 <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }} title="กรอก Google Form แล้ว แต่ยังไม่ได้ยืนยันอีเมลในแชท LINE จึงยังไม่รู้ว่าเป็นบัญชี LINE ไหน">{r.matched ? 'รอยืนยันใน LINE' : 'กรอกฟอร์มแล้ว · ยังไม่ยืนยันใน LINE'}</span>
                 {r.email && <span className="mut ell" style={{ fontSize: 11 }}>อีเมลในฟอร์ม: {r.email}</span>}
-                {!r.matched && <select className="in-t" style={{ fontSize: 12, padding: '6px 8px' }} value={pick[r.ts] || ''} onChange={e => setPick(p => ({ ...p, [r.ts]: e.target.value }))} aria-label="แชท LINE ของผู้สมัคร">
+                {!r.matched && <select className="in-t" style={{ fontSize: 12, padding: '6px 8px' }} value={pick[r.ts] ?? suggest(r)} onChange={e => setPick(p => ({ ...p, [r.ts]: e.target.value }))} aria-label="แชท LINE ของผู้สมัคร">
                   <option value="">เลือกแชท LINE ของคนนี้…</option>
                   {candidates.map(c => <option key={c.line_user_id} value={c.line_user_id}>{(c.full_name || c.display_name) + (c.email ? ' · ' + c.email : '')}</option>)}
                 </select>}
-                <div className="row" style={{ gap: 6 }}><button className="btn p sm" disabled={!!busy || (!r.matched && !pick[r.ts])} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button></div>
+                <div className="row" style={{ gap: 6 }}><button className="btn p sm" disabled={!!busy || (!r.matched && !(pick[r.ts] ?? suggest(r)))} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button></div>
               </article>))}
             {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '6px 4px' }}>ว่าง</span> : list.map(u => {
               const name = u.full_name || u.display_name || 'ไม่ทราบชื่อ';
