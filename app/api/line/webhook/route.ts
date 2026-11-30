@@ -74,7 +74,11 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
 
   if (ev.type === 'unfollow') { await db.from('line_users').update({ following: false }).eq('line_user_id', userId); return; }
 
+  // Show the "typing…" animation straight away (before any lookup), for every message and button tap.
+  // LINE only shows it while the person has the chat open; it stops as soon as our reply arrives.
+  const loading = ev.type === 'message' || ev.type === 'postback' ? startLoading(userId, 20) : Promise.resolve();
   const u = await upsertUser(db, userId);
+  await loading;
   if (!ev.replyToken) return;
 
   if (ev.type === 'follow') { await reply(ev.replyToken, [welcomeCard(u.display_name)]); return; }
@@ -171,7 +175,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       return;
     }
 
-    await startLoading(userId, 30);
+    await startLoading(userId, 40); // AI answers take longer: extend the animation
     const fb = fallbackFor(u);
     let ans: { text: string; card: string | null; fallback?: boolean } = { text: fb.text, card: fb.card, fallback: true };
     try { ans = await answer(db, u, msg); }
