@@ -134,6 +134,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
             <div style={{ padding: '2px 4px' }}>
               <div className="between"><b style={{ fontSize: 14 }}>{st.title}</b><span className="chip">{list.length}</span></div>
               <span className="mut" style={{ fontSize: 11 }}>{st.hint}</span>
+              {st.key === 'applied' && formRowsNew.length > 0 && <span className="mut" style={{ fontSize: 11, display: 'block', marginTop: 4 }}>การ์ดเส้นประ = กรอก Google Form แล้ว แต่ยังไม่ยืนยันอีเมลในแชท LINE · ยืนยันแล้วจะรวมเป็นการ์ดของคนนั้นเอง</span>}
             </div>
             {st.key === 'applied' && formRowsNew.map(r => (
               <article key={'f' + r.ts} className="card" style={{ padding: 12, gap: 6, borderStyle: 'dashed' }}>
@@ -143,7 +144,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                   <span className="mut" style={{ fontSize: 11 }}>Google Form · {fmt(new Date(r.ts).toISOString())}</span>
                 </div>
                 {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" className="ell" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ดูผลงาน</a>}
-                <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }}>{r.matched ? 'ยังไม่พิมพ์ “เสร็จสิ้น” ใน LINE' : 'ยังไม่ผูก LINE'}</span>
+                <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }} title="กรอก Google Form แล้ว แต่ยังไม่ได้ยืนยันอีเมลในแชท LINE จึงยังไม่รู้ว่าเป็นบัญชี LINE ไหน">{r.matched ? 'รอยืนยันใน LINE' : 'กรอกฟอร์มแล้ว · ยังไม่ยืนยันใน LINE'}</span>
                 {r.matched && <div className="row" style={{ gap: 6 }}><button className="btn p sm" disabled={!!busy} onClick={() => { const m = users.find(x => x.line_user_id === r.matched!.id); if (m) move(m, 'interview', 'ผ่าน → นัดคุย'); }}>✓ ผ่าน · นัดคุย</button></div>}
               </article>))}
             {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '6px 4px' }}>ว่าง</span> : list.map(u => {
