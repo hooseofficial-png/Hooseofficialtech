@@ -83,7 +83,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     // First question on the welcome card: HOOSE team member, or here to apply?
     if (q.get('action') === 'who') {
       const staff = q.get('v') === 'staff';
-      await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: staff ? 'ฉันเป็นทีมงาน HOOSE' : 'สมัครงาน' });
+      await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: staff ? 'เข้าสู่ระบบ HOOSE' : 'สมัครงาน' });
       await reply(ev.replyToken, [staff ? staffLoginCard(signLink(userId)) : applyRoleCard()]);
       return;
     }
