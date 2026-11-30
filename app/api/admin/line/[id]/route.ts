@@ -22,7 +22,7 @@ export async function GET(_: Request, { params }: { params: { id: string } }) {
 
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   if (!(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const b = await req.json().catch(() => ({})) as { status?: string; note?: string; notify?: string; memory?: string; resolve?: boolean; interview_url?: string; clickup_user_id?: number | null; form_ts?: number };
+  const b = await req.json().catch(() => ({})) as { status?: string; note?: string; notify?: string; memory?: string; resolve?: boolean; interview_url?: string; clickup_user_id?: number | null; form_ts?: number; form_keep?: boolean; editor_type?: string | null; rate?: number | null; bank_name?: string; bank_account?: string };
   const patch: Record<string, unknown> = {};
   if (b.status !== undefined) {
     if (!(STATUSES as readonly string[]).includes(b.status)) return NextResponse.json({ error: 'bad status' }, { status: 400 });
@@ -39,12 +39,34 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   if (b.status === 'interview') patch.interview_booked_at = null; // they still need to book (and type "เสร็จสิ้น")
   if (b.clickup_user_id !== undefined) patch.clickup_user_id = b.clickup_user_id ? Number(b.clickup_user_id) : null;
   if (b.resolve) { patch.needs_attention = false; patch.attention_note = ''; }
+  if (b.status === 'applied') patch.applied_at = new Date().toISOString();
+  // Editor type + agreed price per piece; bank details (admin only, never sent to LINE or the assistant).
+  if (b.editor_type !== undefined) {
+    if (b.editor_type !== null && !['general', 'motion'].includes(b.editor_type)) return NextResponse.json({ error: 'bad editor_type' }, { status: 400 });
+    patch.editor_type = b.editor_type;
+  }
+  if (b.rate !== undefined) {
+    const n = b.rate === null ? null : Math.round(Number(b.rate));
+    if (n !== null && !(n >= 0 && n <= 100000)) return NextResponse.json({ error: 'ราคาไม่ถูกต้อง' }, { status: 400 });
+    patch.rate = n;
+  }
+  if (typeof b.bank_name === 'string') patch.bank_name = b.bank_name.trim().slice(0, 80);
+  if (typeof b.bank_account === 'string') {
+    const acc = b.bank_account.replace(/[^\d-]/g, '').slice(0, 30);
+    patch.bank_account = acc;
+  }
   const db = sbAdmin();
   // Attach a Google Form response to this person (when it wasn't matched automatically).
   if (b.form_ts) {
     const row = (await formRows(db)).rows.find(r => r.ts === Number(b.form_ts));
     if (!row) return NextResponse.json({ error: 'ไม่พบใบสมัครนี้ใน Google Sheets' }, { status: 404 });
-    Object.assign(patch, rowPatch(row));
+    const all = rowPatch(row) as Record<string, string>;
+    if (b.form_keep) {
+      // Confirm from the pipeline: keep what the person typed in LINE, fill only what's missing + the portfolio.
+      const { data: cur } = await db.from('line_users').select('full_name, email, phone').eq('line_user_id', params.id).maybeSingle();
+      if (all.portfolio_url) patch.portfolio_url = all.portfolio_url;
+      for (const k of ['full_name', 'email', 'phone'] as const) if (!cur?.[k] && all[k]) patch[k] = all[k];
+    } else Object.assign(patch, all);
   }
   if (Object.keys(patch).length) {
     const { error } = await db.from('line_users').update(patch).eq('line_user_id', params.id);

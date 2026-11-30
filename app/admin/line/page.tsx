@@ -5,7 +5,15 @@ import AdminShell from '@/components/admin/AdminShell';
 import { NOTIFY, ROLE_TH, STATUS_TH, STATUS_CHIP, fmt } from '@/lib/admin-ui';
 import { toast } from '@/lib/ui';
 
-type U = { line_user_id: string; display_name: string; full_name: string; phone: string; email: string; role: string | null; status: string; position: string; portfolio_url: string; following: boolean; last_seen_at: string; applied_at: string | null; created_at: string; status_changed_at: string | null; needs_attention: boolean; attention_note: string; survey: Record<string, string | string[]>; survey_done_at: string | null; picture_url: string };
+type U = { line_user_id: string; display_name: string; full_name: string; phone: string; email: string; role: string | null; status: string; position: string; portfolio_url: string; following: boolean; last_seen_at: string; applied_at: string | null; created_at: string; status_changed_at: string | null; needs_attention: boolean; attention_note: string; survey: Record<string, string | string[]>; survey_done_at: string | null; picture_url: string; editor_type: 'general' | 'motion' | null; rate: number | null; bank_name: string | null; bank_account: string | null };
+const ED_TYPE: Record<string, { label: string; min: number; max: number }> = { general: { label: 'ทั่วไป', min: 300, max: 500 }, motion: { label: 'After Effects Motion', min: 800, max: 1500 } };
+const isProblem = (u: { needs_attention: boolean; attention_note: string }) => u.needs_attention && /^มีปัญหา/.test(u.attention_note || '');
+const CONFIRM_TEXT = (name: string) => `ได้รับใบสมัครของคุณ${name} เรียบร้อยแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ภายใน 1-3 วัน ในแชทนี้นะคะ ขอบคุณค่า`;
+async function savePerson(id: string, body: Record<string, unknown>) {
+  const r = await fetch(`/api/admin/line/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) toast(j.error || 'บันทึกไม่สำเร็จ'); return r.ok;
+}
+
 const FUNNEL = ['new', 'applying', 'applied', 'interview', 'approved', 'active'];
 
 export default function LineAdmin() {
@@ -71,7 +79,7 @@ export default function LineAdmin() {
                 <td><Link href={`/admin/line/${u.line_user_id}`} style={{ fontWeight: 600, color: 'var(--blue)' }}>{u.full_name || u.display_name || 'ไม่ทราบชื่อ'}</Link>
                   {u.full_name && u.display_name && u.full_name !== u.display_name && <div className="mut" style={{ fontSize: 12 }}>LINE: {u.display_name}</div>}
                   {!u.following && <div className="mut" style={{ fontSize: 12 }}>เลิกติดตามแล้ว</div>}
-                  {u.needs_attention && <div style={{ fontSize: 12, color: 'var(--blue)', fontWeight: 600 }} className="ell">● รอทีมตอบ: {u.attention_note}</div>}</td>
+                  {u.needs_attention && <div style={{ fontSize: 12, color: 'var(--blue)', fontWeight: 600 }} className="ell">● {isProblem(u) ? '' : 'รอทีมตอบ: '}{u.attention_note}</div>}</td>
                 <td>{u.role ? ROLE_TH[u.role] : <span className="mut">–</span>}</td>
                 <td>{u.position || <span className="mut">–</span>}</td>
                 <td><span className={STATUS_CHIP[u.status] || 'chip'}>{STATUS_TH[u.status] || u.status}</span></td>
@@ -110,7 +118,23 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
     toast(!r.ok ? (j.error || 'ไม่สำเร็จ') : j.sendError ? 'ย้ายแล้ว แต่ส่ง LINE ไม่สำเร็จ' : `${label} · ส่งการ์ดให้ ${name} ใน LINE แล้ว`);
     reload();
   }
+  const [pick, setPick] = useState<Record<number, string>>({});
+  /** "ยืนยันผลงาน": attach this Google Form response to a LINE person, move to ตรวจผลงาน and tell them in LINE. */
+  async function confirmForm(r: FRow) {
+    const id = r.matched?.id || pick[r.ts];
+    if (!id) { toast('เลือกแชท LINE ของผู้สมัครคนนี้ก่อน'); return; }
+    const p = (users || []).find(x => x.line_user_id === id);
+    const name = p?.full_name || r.name || p?.display_name || '';
+    if (!confirm(`ยืนยันใบสมัครนี้เป็นของ ${name || 'ผู้สมัคร'} และแจ้งในแชท LINE?`)) return;
+    setBusy(id);
+    const res = await fetch(`/api/admin/line/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ form_ts: r.ts, form_keep: true, status: 'applied', resolve: true, notify: CONFIRM_TEXT(name) }) });
+    const j = await res.json().catch(() => ({})); setBusy('');
+    toast(!res.ok ? (j.error || 'ไม่สำเร็จ') : j.sendError ? 'ยืนยันแล้ว แต่ส่ง LINE ไม่สำเร็จ' : `ยืนยันผลงานของ ${name} แล้ว · แจ้งใน LINE แล้ว`);
+    reload();
+  }
   if (!users) return <div className="empty">กำลังโหลด…</div>;
+  const candidates = users.filter(u => u.role === 'editor' && ['new', 'applying'].includes(u.status));
   const since = (u: U) => { const t = u.status === 'applied' ? u.applied_at : u.status_changed_at; return t ? fmt(t) : ''; };
   const actions = (u: U) => {
     const b = !!busy;
@@ -134,7 +158,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
             <div style={{ padding: '2px 4px' }}>
               <div className="between"><b style={{ fontSize: 14 }}>{st.title}</b><span className="chip">{list.length}</span></div>
               <span className="mut" style={{ fontSize: 11 }}>{st.hint}</span>
-              {st.key === 'applied' && formRowsNew.length > 0 && <span className="mut" style={{ fontSize: 11, display: 'block', marginTop: 4 }}>การ์ดเส้นประ = กรอก Google Form แล้ว แต่ยังไม่ยืนยันอีเมลในแชท LINE · ยืนยันแล้วจะรวมเป็นการ์ดของคนนั้นเอง</span>}
+              {st.key === 'applied' && formRowsNew.length > 0 && <span className="mut" style={{ fontSize: 11, display: 'block', marginTop: 4 }}>การ์ดเส้นประ = ส่ง Google Form แล้ว แต่ระบบยังจับคู่กับแชท LINE ไม่ได้ (ยังไม่พิมพ์ “เสร็จสิ้น” หรือใช้อีเมลในฟอร์มไม่ตรงกับในแชท) · กด “ยืนยันผลงาน” เพื่อผูกเองได้เลย</span>}
             </div>
             {st.key === 'applied' && formRowsNew.map(r => (
               <article key={'f' + r.ts} className="card" style={{ padding: 12, gap: 6, borderStyle: 'dashed' }}>
@@ -145,7 +169,12 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                 </div>
                 {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" className="ell" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ดูผลงาน</a>}
                 <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }} title="กรอก Google Form แล้ว แต่ยังไม่ได้ยืนยันอีเมลในแชท LINE จึงยังไม่รู้ว่าเป็นบัญชี LINE ไหน">{r.matched ? 'รอยืนยันใน LINE' : 'กรอกฟอร์มแล้ว · ยังไม่ยืนยันใน LINE'}</span>
-                {r.matched && <div className="row" style={{ gap: 6 }}><button className="btn p sm" disabled={!!busy} onClick={() => { const m = users.find(x => x.line_user_id === r.matched!.id); if (m) move(m, 'interview', 'ผ่าน → นัดคุย'); }}>✓ ผ่าน · นัดคุย</button></div>}
+                {r.email && <span className="mut ell" style={{ fontSize: 11 }}>อีเมลในฟอร์ม: {r.email}</span>}
+                {!r.matched && <select className="in-t" style={{ fontSize: 12, padding: '6px 8px' }} value={pick[r.ts] || ''} onChange={e => setPick(p => ({ ...p, [r.ts]: e.target.value }))} aria-label="แชท LINE ของผู้สมัคร">
+                  <option value="">เลือกแชท LINE ของคนนี้…</option>
+                  {candidates.map(c => <option key={c.line_user_id} value={c.line_user_id}>{(c.full_name || c.display_name) + (c.email ? ' · ' + c.email : '')}</option>)}
+                </select>}
+                <div className="row" style={{ gap: 6 }}><button className="btn p sm" disabled={!!busy || (!r.matched && !pick[r.ts])} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button></div>
               </article>))}
             {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '6px 4px' }}>ว่าง</span> : list.map(u => {
               const name = u.full_name || u.display_name || 'ไม่ทราบชื่อ';
@@ -159,6 +188,8 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                     </div>
                   </div>
                   {u.portfolio_url && st.key === 'applied' && <a href={u.portfolio_url} target="_blank" rel="noreferrer" className="ell" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ดูผลงาน</a>}
+                  {isProblem(u) && <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }} title={u.attention_note}>มีปัญหา</span>}
+                  {u.role === 'editor' && <EditorPrice u={u} reload={reload} />}
                   <span className="mut" style={{ fontSize: 11 }}>เข้าขั้นนี้ {since(u)}</span>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{actions(u)}</div>
                 </article>);
@@ -333,34 +364,69 @@ function Overview({ users, go }: { users: U[] | null; go: (m: 'review' | 'all' |
 
 /** Team roster: people who passed, searchable by position, with contact and portfolio. */
 function Team({ users }: { users: U[] | null }) {
-  const [q, setQ] = useState(''); const [role, setRole] = useState('all');
+  const [q, setQ] = useState(''); const [role, setRole] = useState('editor');
   if (!users) return <div className="empty">กำลังโหลด…</div>;
   const s = q.trim().toLowerCase();
   const team = users.filter(u => ['approved', 'active'].includes(u.status) && (role === 'all' || u.role === role) &&
-    (!s || [u.full_name, u.display_name, u.position, u.phone].some(x => (x || '').toLowerCase().includes(s))));
-  const positions = Array.from(new Set(users.filter(u => ['approved', 'active'].includes(u.status) && u.position).map(u => u.position))).sort();
+    (!s || [u.full_name, u.display_name, u.position, u.phone, u.email].some(x => (x || '').toLowerCase().includes(s))));
   return (
     <>
       <div className="row w" style={{ gap: 8 }}>
-        <div className="seg">{[['all', 'ทั้งหมด'], ['editor', 'นักตัดต่อ'], ['crew', 'ทีมโปรดักชัน']].map(([k, l]) => <button key={k} className={role === k ? 'on' : ''} onClick={() => setRole(k)}>{l}</button>)}</div>
-        <input className="in-t" style={{ maxWidth: 280 }} placeholder="ค้นหาชื่อ ตำแหน่ง เบอร์" value={q} onChange={e => setQ(e.target.value)} list="team-pos" />
-        <datalist id="team-pos">{positions.map(p => <option key={p} value={p} />)}</datalist>
+        <div className="seg">{[['editor', 'นักตัดต่อ'], ['crew', 'ทีมโปรดักชัน'], ['all', 'ทั้งหมด']].map(([k, l]) => <button key={k} className={role === k ? 'on' : ''} onClick={() => setRole(k)}>{l}</button>)}</div>
+        <input className="in-t" style={{ maxWidth: 280 }} placeholder="ค้นหาชื่อ อีเมล เบอร์" value={q} onChange={e => setQ(e.target.value)} />
+        <span className="mut" style={{ fontSize: 12 }}>ทีมงานที่ผ่านการคัดเลือกแล้ว · กรอกเลขบัญชีและราคาหลังผ่านจริง · แก้ในตารางแล้วบันทึกอัตโนมัติ · เห็นเฉพาะแอดมิน</span>
       </div>
       {team.length === 0 ? <div className="empty">ยังไม่มีทีมงานที่ผ่านการคัดเลือก{s ? 'ตามคำค้นนี้' : ''}</div> : (
         <section className="card" style={{ padding: 0 }}><div className="tblw"><table className="tbl">
-          <thead><tr><th>ชื่อ</th><th>ตำแหน่ง</th><th>สถานะ</th><th>เบอร์โทร</th><th>ผลงาน</th></tr></thead>
-          <tbody>{team.map(u => (
-            <tr key={u.line_user_id}>
-              <td><Link href={`/admin/line/${u.line_user_id}`} style={{ fontWeight: 600, color: 'var(--blue)' }}>{u.full_name || u.display_name}</Link>
-                <div className="mut" style={{ fontSize: 12 }}>{u.role ? ROLE_TH[u.role] : ''}</div></td>
-              <td>{u.position || <span className="mut">–</span>}</td>
-              <td><span className={STATUS_CHIP[u.status]}>{STATUS_TH[u.status]}</span></td>
-              <td>{u.phone ? <a href={`tel:${u.phone}`}>{u.phone}</a> : <span className="mut">–</span>}</td>
-              <td>{u.portfolio_url ? <a href={u.portfolio_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>เปิด ▶</a> : <span className="mut">–</span>}</td>
-            </tr>))}</tbody>
+          <thead><tr><th>ทีมงาน</th><th>อีเมล</th><th>ประเภท / ราคา (บาท)</th><th>ธนาคาร</th><th>เลขบัญชี</th><th>สถานะ</th></tr></thead>
+          <tbody>{team.map(u => <TeamRow key={u.line_user_id} u={u} />)}</tbody>
         </table></div></section>
       )}
     </>
   );
+}
+
+function TeamRow({ u }: { u: U }) {
+  const [bank, setBank] = useState(u.bank_name || ''); const [acc, setAcc] = useState(u.bank_account || '');
+  const name = u.full_name || u.display_name || 'ไม่ทราบชื่อ';
+  const save = (body: Record<string, unknown>) => savePerson(u.line_user_id, body).then(ok => ok && toast('บันทึกแล้ว'));
+  return (
+    <tr>
+      <td><div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        {u.picture_url ? <img src={u.picture_url} alt="" className="av" style={{ objectFit: 'cover', width: 36, height: 36 }} /> : <span className="av" style={{ width: 36, height: 36 }}>{name[0]}</span>}
+        <div><Link href={`/admin/line/${u.line_user_id}`} style={{ fontWeight: 600, color: 'var(--blue)' }}>{name}</Link>
+          <div className="mut" style={{ fontSize: 12 }}>{u.role ? ROLE_TH[u.role] : ''}{u.phone ? ' · ' + u.phone : ''}</div></div></div></td>
+      <td style={{ fontSize: 13 }}>{u.email || <span className="mut">–</span>}</td>
+      <td>{u.role === 'editor' ? <EditorPrice u={u} /> : <span className="mut">–</span>}</td>
+      <td><input className="in-t" style={{ minWidth: 120, fontSize: 13 }} placeholder="เช่น กสิกรไทย" value={bank} onChange={e => setBank(e.target.value)} onBlur={() => bank !== (u.bank_name || '') && save({ bank_name: bank })} aria-label={'ธนาคารของ ' + name} /></td>
+      <td><input className="in-t" style={{ minWidth: 140, fontSize: 13 }} inputMode="numeric" placeholder="xxx-x-xxxxx-x" value={acc} onChange={e => setAcc(e.target.value)} onBlur={() => acc !== (u.bank_account || '') && save({ bank_account: acc })} aria-label={'เลขบัญชีของ ' + name} /></td>
+      <td><span className={STATUS_CHIP[u.status]}>{STATUS_TH[u.status]}</span></td>
+    </tr>);
+}
+
+/** Editor type (ทั่วไป 300-500 · After Effects Motion 800-1,500) and the agreed price per piece. */
+function EditorPrice({ u, reload }: { u: U; reload?: () => void }) {
+  const [type, setType] = useState(u.editor_type || ''); const [rate, setRate] = useState(u.rate ? String(u.rate) : '');
+  const t = type ? ED_TYPE[type] : null; const n = Number(rate);
+  const out = !!(t && rate && (n < t.min || n > t.max));
+  async function saveType(v: string) {
+    setType(v);
+    const def = v ? ED_TYPE[v].min : null;
+    const keep = rate && v && Number(rate) >= ED_TYPE[v].min && Number(rate) <= ED_TYPE[v].max;
+    if (!keep) setRate(def ? String(def) : '');
+    if (await savePerson(u.line_user_id, { editor_type: v || null, ...(keep ? {} : { rate: def }) })) { toast('บันทึกประเภทแล้ว'); reload?.(); }
+  }
+  return (
+    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+      <select className="in-t" style={{ fontSize: 12, padding: '5px 8px', width: 'auto' }} value={type} onChange={e => saveType(e.target.value)} aria-label="ประเภทนักตัดต่อ">
+        <option value="">ประเภท…</option>
+        <option value="general">ทั่วไป (300-500)</option>
+        <option value="motion">AE Motion (800-1,500)</option>
+      </select>
+      {type && <input className="in-t" style={{ fontSize: 12, padding: '5px 8px', width: 84, borderColor: out ? 'var(--blue)' : undefined }} inputMode="numeric" value={rate}
+        onChange={e => setRate(e.target.value.replace(/\D/g, ''))} onBlur={() => rate !== String(u.rate ?? '') && savePerson(u.line_user_id, { rate: rate ? Number(rate) : null }).then(ok => ok && toast('บันทึกราคาแล้ว'))}
+        aria-label="ราคาต่อชิ้น (บาท)" title={t ? `ช่วงราคา ${t.min.toLocaleString()}-${t.max.toLocaleString()} บาท` : ''} />}
+      {out && <span className="mut" style={{ fontSize: 11 }}>นอกช่วง {t!.min}-{t!.max.toLocaleString()}</span>}
+    </div>);
 }
 
