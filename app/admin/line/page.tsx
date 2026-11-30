@@ -118,11 +118,10 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
     toast(!r.ok ? (j.error || 'ไม่สำเร็จ') : j.sendError ? 'ย้ายแล้ว แต่ส่ง LINE ไม่สำเร็จ' : `${label} · ส่งการ์ดให้ ${name} ใน LINE แล้ว`);
     reload();
   }
-  const [pick, setPick] = useState<Record<number, string>>({});
   /** "ยืนยันผลงาน": attach this Google Form response to a LINE person, move to ตรวจผลงาน and tell them in LINE. */
   async function confirmForm(r: FRow) {
-    const id = r.matched?.id || pick[r.ts] || suggest(r);
-    if (!id) { toast('เลือกแชท LINE ของผู้สมัครคนนี้ก่อน'); return; }
+    const id = r.matched?.id || suggest(r);
+    if (!id) return;
     const p = (users || []).find(x => x.line_user_id === id);
     const name = p?.full_name || r.name || p?.display_name || '';
     if (!confirm(`ยืนยันใบสมัครนี้เป็นของ ${name || 'ผู้สมัคร'} และแจ้งในแชท LINE?`)) return;
@@ -167,7 +166,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
             <div style={{ padding: '2px 4px' }}>
               <div className="between"><b style={{ fontSize: 14 }}>{st.title}</b><span className="chip">{list.length}</span></div>
               <span className="mut" style={{ fontSize: 11 }}>{st.hint}</span>
-              {st.key === 'applied' && formRowsNew.length > 0 && <span className="mut" style={{ fontSize: 11, display: 'block', marginTop: 4 }}>การ์ดเส้นประ = ส่ง Google Form แล้ว แต่ระบบยังจับคู่กับแชท LINE ไม่ได้ (ยังไม่พิมพ์ “เสร็จสิ้น” หรือใช้อีเมลในฟอร์มไม่ตรงกับในแชท) · กด “ยืนยันผลงาน” เพื่อผูกเองได้เลย</span>}
+              {st.key === 'applied' && formRowsNew.length > 0 && <span className="mut" style={{ fontSize: 11, display: 'block', marginTop: 4 }}>การ์ดเส้นประ = ส่ง Google Form แล้ว แต่ระบบยังจับคู่กับแชท LINE ไม่ได้ (ยังไม่พิมพ์ “เสร็จสิ้น” หรือใช้อีเมลในฟอร์มไม่ตรงกับในแชท) · ถ้าเบอร์หรือชื่อตรงกับแชท จะมีปุ่ม “ยืนยันผลงาน”</span>}
             </div>
             {st.key === 'applied' && formRowsNew.map(r => (
               <article key={'f' + r.ts} className="card" style={{ padding: 12, gap: 6, borderStyle: 'dashed' }}>
@@ -179,11 +178,9 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                 {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" className="ell" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ดูผลงาน</a>}
                 <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }} title="กรอก Google Form แล้ว แต่ยังไม่ได้ยืนยันอีเมลในแชท LINE จึงยังไม่รู้ว่าเป็นบัญชี LINE ไหน">{r.matched ? 'รอยืนยันใน LINE' : 'กรอกฟอร์มแล้ว · ยังไม่ยืนยันใน LINE'}</span>
                 {r.email && <span className="mut ell" style={{ fontSize: 11 }}>อีเมลในฟอร์ม: {r.email}</span>}
-                {!r.matched && <select className="in-t" style={{ fontSize: 12, padding: '6px 8px' }} value={pick[r.ts] ?? suggest(r)} onChange={e => setPick(p => ({ ...p, [r.ts]: e.target.value }))} aria-label="แชท LINE ของผู้สมัคร">
-                  <option value="">เลือกแชท LINE ของคนนี้…</option>
-                  {candidates.map(c => <option key={c.line_user_id} value={c.line_user_id}>{(c.full_name || c.display_name) + (c.email ? ' · ' + c.email : '')}</option>)}
-                </select>}
-                <div className="row" style={{ gap: 6 }}><button className="btn p sm" disabled={!!busy || (!r.matched && !(pick[r.ts] ?? suggest(r)))} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button></div>
+                {r.matched || suggest(r)
+                  ? <div className="row" style={{ gap: 6 }}><button className="btn p sm" disabled={!!busy} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button></div>
+                  : <span className="mut" style={{ fontSize: 11 }}>ยังไม่พบแชท LINE ที่อีเมล เบอร์ หรือชื่อตรงกัน</span>}
               </article>))}
             {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '6px 4px' }}>ว่าง</span> : list.map(u => {
               const name = u.full_name || u.display_name || 'ไม่ทราบชื่อ';
