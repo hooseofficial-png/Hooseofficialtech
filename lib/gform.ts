@@ -55,8 +55,10 @@ export const rowPatch = (r: FormRow) => ({
 });
 
 /**
- * New responses → the LINE person who is applying right now. Only links when exactly one editor
- * started applying around that time (otherwise the admin picks on the person page). Returns how many were linked.
+ * New responses → the LINE person applying at that time: the editor who most recently started applying
+ * (up to 3 hours before the response) and has no response yet. Responses are paired oldest first, so
+ * applicants who start one after another get their own. The admin can re-pick on the person page.
+ * Returns how many were linked.
  */
 export async function autoLink(db: SupabaseClient, rows?: FormRow[]): Promise<number> {
   const list = rows || (await formRows(db)).rows;
@@ -67,28 +69,37 @@ export async function autoLink(db: SupabaseClient, rows?: FormRow[]): Promise<nu
   const taken = new Set((claimed || []).map(c => c.email));
   const { data: pending } = await db.from('line_users').select('line_user_id, status_changed_at, created_at')
     .eq('role', 'editor').in('status', ['new', 'applying']).eq('email', '').gte('created_at', new Date(since - 30 * 864e5).toISOString());
+  const at = (p: { status_changed_at: string | null; created_at: string }) => +new Date(p.status_changed_at || p.created_at);
   const used = new Set<string>(); let n = 0;
   for (const r of fresh) {
     if (taken.has(r.email)) continue;
-    const at = (p: { status_changed_at: string | null; created_at: string }) => +new Date(p.status_changed_at || p.created_at);
-    const c = (pending || []).filter(p => !used.has(p.line_user_id) && at(p) <= r.ts + 5 * 60e3 && at(p) >= r.ts - 24 * 3600e3);
-    if (c.length !== 1) continue;
-    await db.from('line_users').update(rowPatch(r)).eq('line_user_id', c[0].line_user_id);
-    used.add(c[0].line_user_id); taken.add(r.email); n++;
+    const c = (pending || []).filter(p => !used.has(p.line_user_id) && at(p) <= r.ts + 5 * 60e3 && at(p) >= r.ts - 3 * 3600e3)
+      .sort((a, b) => at(b) - at(a))[0];
+    if (!c) continue;
+    await db.from('line_users').update(rowPatch(r)).eq('line_user_id', c.line_user_id);
+    used.add(c.line_user_id); taken.add(r.email); n++;
   }
   return n;
 }
 
+/** Responses sheet of the editor application form ([OFD] แบบสอบถามก่อนการจ้างงาน นักตัดต่อวิดีโอ (Responses)). */
+export const EDITOR_SHEET_ID = '1YdFGJQE4sCfl_OMQoMBK4jwibTE_VdkMapWqUK-gU8g';
+
 /**
- * Apps Script pasted into the responses sheet (Extensions → Apps Script), deployed as a web app.
- * doGet: read only (key required). onSubmit: tells HOOSE a new response arrived (run setup() once to add the trigger).
+ * Apps Script for script.google.com (its own project, so the sheet's other scripts stay untouched), deployed as a web app.
+ * doGet: read only (key required). hooseOnSubmit: tells HOOSE a response arrived (run hooseSetup once to add that trigger).
  */
-export const APPS_SCRIPT = (key: string, hook: string) => `const KEY = '${key}';
+export const APPS_SCRIPT = (key: string, hook: string, sheetId = EDITOR_SHEET_ID) => `const KEY = '${key}';
 const HOOK = '${hook}';
+const SHEET_ID = '${sheetId}';
+function hooseSheet_() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  return ss.getSheets().find(s => s.getFormUrl()) || ss.getSheets()[0];
+}
 function doGet(e) {
   const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
   if (!e || !e.parameter || e.parameter.key !== KEY) return out({ error: 'key' });
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+  const sh = hooseSheet_();
   const n = sh.getLastRow(), c = sh.getLastColumn();
   const headers = sh.getRange(1, 1, 1, c).getDisplayValues()[0];
   if (n < 2) return out({ headers, rows: [], ts: [] });
@@ -97,10 +108,10 @@ function doGet(e) {
   const ts = sh.getRange(from, 1, len, 1).getValues().map(r => r[0] instanceof Date ? r[0].getTime() : 0);
   return out({ headers, rows, ts });
 }
-function onSubmit() {
+function hooseOnSubmit() {
   UrlFetchApp.fetch(HOOK, { method: 'post', contentType: 'application/json', payload: JSON.stringify({ key: KEY }), muteHttpExceptions: true });
 }
-function setup() {
-  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('onSubmit').forSpreadsheet(SpreadsheetApp.getActive()).onFormSubmit().create();
+function hooseSetup() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'hooseOnSubmit').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('hooseOnSubmit').forSpreadsheet(SHEET_ID).onFormSubmit().create();
 }`;

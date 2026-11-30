@@ -204,12 +204,12 @@ function FormSheet() {
       </div> : <span className="mut" style={{ fontSize: 12 }}>ยังไม่มีใบสมัคร</span>)}
       {open && (
         <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
-          <li>เปิดชีตคำตอบของฟอร์ม “แบบสอบถามก่อนการจ้างงาน นักตัดต่อวิดีโอ (Responses)” → เมนู <b>ส่วนขยาย → Apps Script</b></li>
-          <li>ลบโค้ดเดิม วางโค้ดนี้ แล้วกดบันทึก
+          <li>เปิด <b>script.google.com</b> ด้วยบัญชีเจ้าของชีตคำตอบ → <b>โปรเจ็กต์ใหม่</b> (แยกจากสคริปต์อื่นของชีต)</li>
+          <li>วางโค้ดนี้แทนโค้ดตัวอย่าง แล้วกดบันทึก
             <textarea readOnly className="in-t" value={d.script} style={{ height: 120, padding: 8, fontFamily: 'monospace', fontSize: 11, marginTop: 6 }} onFocus={e => e.target.select()} />
             <button className="btn sm" style={{ marginTop: 6 }} onClick={() => { navigator.clipboard?.writeText(d.script); toast('คัดลอกโค้ดแล้ว'); }}>คัดลอกโค้ด</button></li>
           <li>กด <b>ทำให้ใช้งานได้ (Deploy) → การทำให้ใช้งานได้รายการใหม่ → เว็บแอป</b> · เรียกใช้ในฐานะ: <b>ฉัน</b> · ผู้มีสิทธิ์เข้าถึง: <b>ทุกคน</b> → อนุญาตสิทธิ์</li>
-          <li>ด้านบนของ Apps Script เลือกฟังก์ชัน <b>setup</b> แล้วกด <b>เรียกใช้ (Run)</b> 1 ครั้ง → อนุญาตสิทธิ์ (เปิด trigger: ส่งฟอร์มเมื่อไหร่ ผลงานขึ้นหน้านี้ทันที)</li>
+          <li>ด้านบนของ Apps Script เลือกฟังก์ชัน <b>hooseSetup</b> แล้วกด <b>เรียกใช้ (Run)</b> 1 ครั้ง → อนุญาตสิทธิ์ (เปิด trigger: ส่งฟอร์มเมื่อไหร่ ผลงานขึ้นหน้านี้ทันที)</li>
           <li>คัดลอก <b>URL ของเว็บแอป</b> (ลงท้ายด้วย /exec) มาวางที่นี่
             <div className="row" style={{ gap: 6, marginTop: 6 }}>
               <input className="in-t" placeholder="https://script.google.com/macros/s/…/exec" value={url} onChange={e => setUrl(e.target.value)} />
