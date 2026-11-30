@@ -3,7 +3,7 @@ import { sbAdmin } from '@/lib/supabase/server';
 import { getProfile, lineConfigured, reply, signLink, splitReply, startLoading, text, verifySignature, type LineMessage } from '@/lib/line';
 import { ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, applyRoleCard, nextStepCard, resultCard, staffLoginCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
 import { claimProject } from '@/lib/editing-engine';
-import { formRows, rowPatch } from '@/lib/gform';
+import { formRows, rowPatch, findFormRow } from '@/lib/gform';
 import { answer, fallbackFor, type LineUser } from '@/lib/line-agent';
 
 // HOOSE Official LINE OA webhook.
@@ -329,7 +329,8 @@ async function matchEditorForm(db: ReturnType<typeof sbAdmin>, u: LineUser, emai
     return ['ได้รับข้อมูลแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ภายใน 1-3 วัน ในแชทนี้นะคะ ขอบคุณค่า'];
   }
   const ph = phoneDigits(u.phone || '');
-  const find = (rows: typeof f.rows) => rows.find(r => r.email === email) || (ph ? rows.find(r => phoneDigits(r.phone) === ph) : undefined);
+  // Email first, then the phone and full name given in the chat (name only when unique), so nothing gets lost.
+  const find = (rows: typeof f.rows) => findFormRow(rows, { email, phone: ph, full_name: u.full_name }).row;
   let row = find(f.rows);
   // Google Sheets can take a few seconds to show a just-sent form: look again before answering.
   for (const wait of [5000, 8000]) {

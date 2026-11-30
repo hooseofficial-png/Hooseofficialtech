@@ -47,6 +47,28 @@ export async function formRows(db: SupabaseClient): Promise<{ ok: boolean; confi
 }
 
 /** Fields copied onto line_users when a response is matched to a LINE person. */
+const onlyDigits = (x: string) => { const d = (x || '').replace(/\D/g, '').replace(/^66/, '0'); return /^0\d{8,9}$/.test(d) ? d : ''; };
+/** Name for matching: no titles (นาย นางสาว Mr …), no spaces or dots, lower case. */
+export const nameKey = (x: string) => (x || '').toLowerCase()
+  .replace(/^\s*(นางสาว|นาง|นาย|น\.ส\.|ด\.ช\.|ด\.ญ\.|คุณ|mr\.?|mrs\.?|ms\.?|miss)\s*/i, '').replace(/[\s.]/g, '');
+
+/**
+ * This person's form response, using the 3 details they gave in the LINE chat, in order: email → phone → full name.
+ * The name is used only when exactly one response has that name, so two people's data can never be mixed.
+ */
+export function findFormRow(rows: FormRow[], who: { email?: string | null; phone?: string | null; full_name?: string | null }): { row?: FormRow; by?: 'email' | 'phone' | 'name' } {
+  const email = (who.email || '').trim().toLowerCase();
+  if (email) { const r = rows.find(x => x.email === email); if (r) return { row: r, by: 'email' }; }
+  const ph = onlyDigits(who.phone || '');
+  if (ph) { const r = rows.find(x => onlyDigits(x.phone) === ph); if (r) return { row: r, by: 'phone' }; }
+  const key = nameKey(who.full_name || '');
+  if (key.length >= 4) {
+    const hits = rows.filter(x => nameKey(x.name) === key);
+    if (hits.length === 1) return { row: hits[0], by: 'name' };
+  }
+  return {};
+}
+
 export const rowPatch = (r: FormRow) => ({
   ...(r.name ? { full_name: r.name.slice(0, 120) } : {}),
   ...(r.email ? { email: r.email.slice(0, 200) } : {}),
