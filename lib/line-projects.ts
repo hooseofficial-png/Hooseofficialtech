@@ -7,6 +7,8 @@ export type MyProject = {
   id: string; name: string; brand: string; type: string; start_date: string | null; end_date: string | null; locations: string[] | null;
   call_time: string | null; synopsis: string | null; pm_name: string | null; pm_phone: string | null; party_code: string | null;
   position: string; state: string; upcoming: { type: string; date: string; time: string | null; title: string }[];
+  /** Crew positions of the project (department, position, open / filled) — no names, phones or budgets. */
+  positions?: { dept: string; position: string; status: string }[];
 };
 
 const COLS = 'id, name, brand, type, start_date, end_date, locations, call_time, synopsis, pm_name, pm_phone, party_code';
@@ -31,10 +33,18 @@ export async function myProjects(db: SupabaseClient, lineUserId: string, profile
   }
   const pids = Array.from(byId.keys());
   const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
-  const { data: ev } = pids.length
-    ? await db.from('events').select('project_id, type, date, time, title').in('project_id', pids).gte('date', today).order('date').limit(60)
-    : { data: [] as { project_id: string; type: string; date: string; time: string | null; title: string }[] };
+  const until = new Date(Date.now() + 7 * 3600e3 + 31 * 864e5).toISOString().slice(0, 10);
+  // Only projects they are really in get the crew position list.
+  const inside = Array.from(byId.values()).filter(p => p.state === 'ยืนยันแล้ว' || p.state === 'อยู่ในกองถ่ายแล้ว').map(p => p.id);
+  const [{ data: ev }, { data: crew }] = await Promise.all([
+    pids.length ? db.from('events').select('project_id, type, date, time, title').in('project_id', pids).gte('date', today).lte('date', until).order('date').limit(120)
+      : Promise.resolve({ data: [] as { project_id: string; type: string; date: string; time: string | null; title: string }[] }),
+    inside.length ? db.from('crew_positions').select('project_id, dept, position, status, sort').in('project_id', inside).order('sort')
+      : Promise.resolve({ data: [] as { project_id: string; dept: string; position: string; status: string }[] })
+  ]);
   return Array.from(byId.values())
-    .map(p => ({ ...p, upcoming: (ev || []).filter(e => e.project_id === p.id).slice(0, 5).map(({ type, date, time, title }) => ({ type, date, time, title })) }))
+    .map(p => ({ ...p,
+      upcoming: (ev || []).filter(e => e.project_id === p.id).slice(0, 8).map(({ type, date, time, title }) => ({ type, date, time, title })),
+      positions: (crew || []).filter(c => c.project_id === p.id).map(({ dept, position, status }) => ({ dept: dept || '', position, status })) }))
     .sort((a, b) => (a.start_date || '9').localeCompare(b.start_date || '9'));
 }
