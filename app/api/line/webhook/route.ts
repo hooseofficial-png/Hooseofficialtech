@@ -187,7 +187,7 @@ const FORM_MISSING = 'ยังไม่พบใบสมัครของค�
 async function finishEditor(db: ReturnType<typeof sbAdmin>, u: LineUser): Promise<string[]> {
   const f = await formRows(db);
   const now = new Date().toISOString();
-  const { data: me } = await db.from('line_users').select('created_at, status_changed_at').eq('line_user_id', u.line_user_id).single();
+  const { data: me } = await db.from('line_users').select('created_at, status_changed_at, email').eq('line_user_id', u.line_user_id).single();
   const start = Math.min(+new Date(me?.created_at || now), +new Date(me?.status_changed_at || now)) - 2 * 3600e3;
   const fresh = f.rows.filter(r => r.ts >= start);
   const emails = fresh.map(r => r.email).filter(Boolean);
@@ -195,7 +195,8 @@ async function finishEditor(db: ReturnType<typeof sbAdmin>, u: LineUser): Promis
     ? await db.from('line_users').select('email').in('email', emails).neq('line_user_id', u.line_user_id)
     : { data: [] as { email: string }[] };
   const used = new Set((taken || []).map(t => t.email));
-  const row = fresh.find(r => !r.email || !used.has(r.email));
+  // Already linked by the form trigger → that response; otherwise the newest one nobody else has.
+  const row = (me?.email && f.rows.find(r => r.email === me.email)) || fresh.find(r => !r.email || !used.has(r.email));
   const patch: Record<string, unknown> = { status: 'applied', applied_at: now, status_changed_at: now };
   if (row) Object.assign(patch, rowPatch(row));
   else if (f.ok) {
