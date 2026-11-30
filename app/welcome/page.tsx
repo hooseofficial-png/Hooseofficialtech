@@ -6,7 +6,7 @@ import { POSITIONS, POSITION_TH, PROJECT_POSITIONS, POSITION_DESC } from '@/lib/
 import PartyCodeField from '@/components/PartyCodeField';
 import { joinWithCode } from '@/lib/party';
 import { toast, errText, celebrate } from '@/lib/ui';
-import { currentUser } from '@/lib/me';
+import { currentUser, isEditor } from '@/lib/me';
 
 const POS_DESC: Record<string, string> = {
   Director: 'ดูแลภาพรวมความคิดสร้างสรรค์ Treatment และการถ่ายทำ',
@@ -41,9 +41,13 @@ export default function Welcome() {
   const [next, setNext] = useState('/');
 
   useEffect(() => {
-    const n = new URLSearchParams(window.location.search).get('next'); if (n?.startsWith('/') && n !== '/') { setNext(n); setMode('invited'); }
+    const n = new URLSearchParams(window.location.search).get('next');
+    // Signed up from a LINE button: link the chat first; that step knows whether they are an editor or production crew.
+    if (n?.startsWith('/line/link')) { window.location.replace(n); return; }
+    if (n?.startsWith('/') && n !== '/') { setNext(n); setMode('invited'); }
     currentUser().then(async (user) => {
       if (!user) { window.location.href = '/login'; return; }
+      if (await isEditor()) { window.location.replace('/editor'); return; } // production onboarding is not for editors
       setUid(user.id);
       const { data: p } = await sb().from('profiles').select('full_name, position, company, phone').eq('id', user.id).maybeSingle();
       if (p) { setName(p.full_name || ''); setPos(p.position || ''); setProjPos(p.position || ''); setCompany(p.company || ''); setPhone(p.phone || ''); }

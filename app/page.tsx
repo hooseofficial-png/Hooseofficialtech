@@ -40,8 +40,8 @@ export default function Overview() {
   const load = useCallback(async () => {
     const me = await getMe(); if (!me) return;
     const prof = me.profile;
+    if (await isEditor()) { router.replace('/editor'); return; } // editors have their own home (never the production onboarding)
     if (prof && !prof.onboarded_at) { router.replace('/welcome'); return; }
-    if (await isEditor()) { router.replace('/editor'); return; } // editors have their own home
     setMe({ id: me.id, name: prof?.full_name || '' });
     if (prof && (!prof.tour_done_at || new URLSearchParams(window.location.search).get('tour'))) setTour(true);
     if (window.location.search.includes('tour')) window.history.replaceState(null, '', '/');

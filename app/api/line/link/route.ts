@@ -49,15 +49,17 @@ export async function POST(req: Request) {
   const fill: Record<string, string> = {};
   if (prof && !prof.full_name && lu.full_name) fill.full_name = lu.full_name;
   if (prof && !prof.phone && lu.phone) fill.phone = lu.phone;
+  // Editors never see the production onboarding (create / join a project), so mark it done for them.
+  if (lu.role === 'editor') fill.onboarded_at = now;
   if (Object.keys(fill).length) await db.from('profiles').update(fill).eq('id', user.id);
 
   if (first) {
     const msgs = ACCOUNT_DONE_TEXTS.map(x => text(x));
-    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: lu.role, status: 'active' });
+    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: lu.role, status: 'active', profile_id: user.id });
     try { await push(lineUserId, msgs); } catch (e) { console.error('link push', (e as Error).message); }
     await db.from('line_messages').insert({ line_user_id: lineUserId, role: 'assistant', content: ACCOUNT_DONE_TEXTS.join('\n') });
   }
-  return NextResponse.json({ ok: true, first, email: user.email });
+  return NextResponse.json({ ok: true, first, email: user.email, role: lu.role, home: lu.role === 'editor' ? '/editor' : '/' });
 }
 
 /** "ทีมงาน HOOSE · เข้าสู่ระบบ": existing team members skip recruiting, once their team is confirmed. */
@@ -83,9 +85,10 @@ async function linkStaff(db: ReturnType<typeof sbAdmin>, lineUserId: string,
     const name = prof?.full_name || lu.full_name || '';
     const texts = [`ยินดีต้อนรับ${name ? 'คุณ' + name : ''} จาก${team.label} ค่ะ 🎉`, ACCOUNT_DONE_TEXTS[1]];
     const msgs = texts.map(x => text(x));
-    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: team.role, status: 'active' });
+    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: team.role, status: 'active', profile_id: uid });
     try { await push(lineUserId, msgs); } catch (e) { console.error('link push', (e as Error).message); }
     await db.from('line_messages').insert({ line_user_id: lineUserId, role: 'assistant', content: texts.join('\n') });
   }
-  return NextResponse.json({ ok: true, first, email, team: team.label });
+  if (team.role === 'editor') await db.from('profiles').update({ onboarded_at: now }).eq('id', uid).is('onboarded_at', null);
+  return NextResponse.json({ ok: true, first, email, team: team.label, role: team.role, home: team.role === 'editor' ? '/editor' : '/' });
 }

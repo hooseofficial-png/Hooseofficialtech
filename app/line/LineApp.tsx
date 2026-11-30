@@ -19,7 +19,7 @@ type View = 'apply' | 'status' | 'projects' | 'work';
 type Me = {
   display_name: string; picture_url: string; full_name: string; phone: string; email: string; role: string | null; status: string;
   position: string; portfolio_url: string; survey: Record<string, string | string[]>; survey_done_at: string | null; interview_url: string;
-  applied_at: string | null; status_changed_at: string | null;
+  applied_at: string | null; status_changed_at: string | null; linked?: boolean;
 };
 type Project = { id: string; name: string; brand: string; type: string; start_date: string | null; end_date: string | null; locations: string[] | null;
   position: string; state: string; upcoming: { type: string; date: string; time: string | null; title: string }[] };
@@ -74,7 +74,7 @@ export default function LineApp({ liffId, view: initial }: { liffId: string; vie
     if (!r.ok) { setErr(j.error || 'โหลดข้อมูลไม่สำเร็จ'); setState('error'); return; }
     setMe(j.user); setProjects(j.projects || []); setState('ready');
     // Editors only have editing work: the production "projects" page is not theirs.
-    if (j.user?.role === 'editor' && ['approved', 'active'].includes(j.user?.status)) setView(v => (v === 'projects' ? 'work' : v));
+    if (j.user?.role === 'editor' && j.user?.linked && ['approved', 'active'].includes(j.user?.status)) setView(v => (v === 'projects' ? 'work' : v));
   }
 
   useEffect(() => {
@@ -125,7 +125,7 @@ export default function LineApp({ liffId, view: initial }: { liffId: string; vie
         <div className="seg" role="tablist" style={{ alignSelf: 'flex-start' }}>
           <button className={view === 'status' ? 'on' : ''} onClick={() => go('status')}>สถานะ</button>
           {me?.role === 'editor'
-            ? <button onClick={() => go('work')}>งานตัด</button>
+            ? (me.linked ? <button onClick={() => go('work')}>งานตัด</button> : null)
             : <button className={view === 'projects' ? 'on' : ''} onClick={() => go('projects')}>โปรเจกต์</button>}
         </div>
       )}
@@ -268,8 +268,8 @@ function Work({ liff, back }: { liff: Liff; back: React.ReactNode }) {
   if (!w) return <div className="card"><span className="mut">กำลังโหลดงาน…</span></div>;
   if (!w.linked) return (
     <div className="card" style={{ gap: 8 }}>
-      <b>{w.reason === 'not_member' ? 'หน้านี้สำหรับทีมตัดต่อ HOOSE ✂️' : 'คุณยังไม่มีงานอัพเดทใหม่ในตอนนี้'}</b>
-      <span className="mut">{w.reason === 'not_member' ? 'เมื่อผ่านการคัดเลือกแล้ว งานและกำหนดส่งจะขึ้นที่นี่ค่ะ' : 'รอการอัพเดทจากทีม HOOSE นะคะ มีงานใหม่เมื่อไหร่ น้องฮูสจะแจ้งในแชททันทีค่ะ 💙'}</span>{back}
+      <b>{w.reason === 'not_member' ? 'หน้านี้สำหรับทีมตัดต่อ HOOSE ✂️' : w.reason === 'no_login' ? 'กรุณาเข้าสู่ระบบ HOOSE ก่อนนะคะ' : 'คุณยังไม่มีงานอัพเดทใหม่ในตอนนี้'}</b>
+      <span className="mut">{w.reason === 'not_member' ? 'เมื่อผ่านการคัดเลือกแล้ว งานและกำหนดส่งจะขึ้นที่นี่ค่ะ' : w.reason === 'no_login' ? 'สร้างบัญชีหรือเข้าสู่ระบบ HOOSE จากปุ่มในแชทให้เรียบร้อย แล้วงานตัดของคุณจะขึ้นที่นี่ค่ะ' : 'รอการอัพเดทจากทีม HOOSE นะคะ มีงานใหม่เมื่อไหร่ น้องฮูสจะแจ้งในแชททันทีค่ะ 💙'}</span>{back}
     </div>);
   const s = w.stats!;
   const due = (t: WTask) => {
