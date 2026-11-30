@@ -85,8 +85,8 @@ export function welcomeCard(name?: string): LineMessage {
     `ยินดีต้อนรับ${name ? 'คุณ' + name : ''} สู่ HOOSE 👋`,
     ['คุณคือใครคะ? เลือกด้านล่างได้เลยค่ะ 😊'],
     [
-      { label: '🔑 ทีมงาน HOOSE · เข้าสู่ระบบ', data: 'action=who&v=staff', display: 'ฉันเป็นทีมงาน HOOSE', primary: true },
-      { label: '🙋 สมัครงานกับ HOOSE', data: 'action=who&v=apply', display: 'สมัครงาน' }
+      { label: 'สมัครงาน', data: 'action=who&v=apply', display: 'สมัครงาน', primary: true },
+      { label: 'เข้าสู่ระบบ HOOSE', data: 'action=who&v=staff', display: 'เข้าสู่ระบบ HOOSE' }
     ]);
 }
 
