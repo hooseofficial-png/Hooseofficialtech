@@ -21,5 +21,5 @@ export async function POST(req: Request) {
   const projects = u.role === 'editor' ? [] : await myProjects(db, who.sub, u.profile_id);
 
   const { profile_id: _p, ...safe } = u; void _p;
-  return NextResponse.json({ user: safe, projects });
+  return NextResponse.json({ user: { ...safe, linked: !!u.profile_id }, projects });
 }

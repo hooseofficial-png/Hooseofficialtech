@@ -4,8 +4,11 @@ import { clickupIdFor, projectsOf, statsFor } from './editing';
 
 /** Editor home data (LINE page and /editor): their ClickUp projects, open clips, recent done and performance. */
 export async function editorWork(db: SupabaseClient, lineUserId: string) {
-  const { data: u } = await db.from('line_users').select('full_name, display_name, picture_url, role, status').eq('line_user_id', lineUserId).maybeSingle();
-  if (!u || !['approved', 'active'].includes(u.status)) return ({ linked: false, reason: 'not_member', user: u });
+  const { data: row } = await db.from('line_users').select('full_name, display_name, picture_url, role, status, profile_id').eq('line_user_id', lineUserId).maybeSingle();
+  const { profile_id, ...u } = row || ({} as Record<string, never>);
+  if (!row || !['approved', 'active'].includes(row.status)) return ({ linked: false, reason: 'not_member', user: u });
+  // No HOOSE account linked to this LINE yet: no work data at all.
+  if (!profile_id) return ({ linked: false, reason: 'no_login', user: u });
   if (!clickupConfigured()) return ({ linked: false, reason: 'no_clickup', user: u });
   const cid = await clickupIdFor(db, lineUserId);
   if (!cid) return ({ linked: false, reason: 'no_account', user: u });

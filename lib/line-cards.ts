@@ -56,9 +56,14 @@ export const applyUrl = (role: string) => liffUrl('apply', { role });
 
 type QR = { label: string; uri?: string; text?: string };
 
-/** Adds quick-reply buttons for people who already passed (status / projects). Others get the message unchanged. */
-export function withQuickMenu(m: LineMessage, u: { role: string | null; status: string; survey_done_at?: string | null }): LineMessage {
-  if (!['approved', 'active'].includes(u.status)) return m;
+/** True only for people who passed AND signed up / signed in so their HOOSE account is linked to this LINE chat.
+ *  Without a linked account nobody gets the "งานตัดของฉัน" / "โปรเจกต์ของฉัน" buttons or the work page. */
+export const hasAccount = (u: { status: string; profile_id?: string | null }) =>
+  ['approved', 'active'].includes(u.status) && !!u.profile_id;
+
+/** Adds quick-reply buttons for people with a linked HOOSE account (status / projects). Others get the message unchanged. */
+export function withQuickMenu(m: LineMessage, u: { role: string | null; status: string; profile_id?: string | null; survey_done_at?: string | null }): LineMessage {
+  if (!hasAccount(u)) return m;
   const items: QR[] = [];
   // Editors and production crew are separate: each gets only their own button.
   const url = u.role === 'editor' ? liffUrl('work') : liffUrl('projects');
@@ -128,15 +133,17 @@ export function appliedCard(name: string, role: string): LineMessage {
 }
 
 /** "My status" card with a button to the LIFF status page (works like a mini dashboard). */
-export function statusCard(u: { full_name?: string; display_name?: string; status: string; role: string | null }): LineMessage {
+export function statusCard(u: { full_name?: string; display_name?: string; status: string; role: string | null; profile_id?: string | null }): LineMessage {
   const editor = u.role === 'editor';
-  const url = editor && ['approved', 'active'].includes(u.status) ? liffUrl('work') : liffUrl('status');
+  const linked = hasAccount(u);
+  // Editors: the work page only for a linked account; without one there is no button at all.
+  const url = editor ? (linked ? liffUrl('work') : '') : liffUrl('status');
   const line: Record<string, string> = {
     new: 'ยังไม่ได้เริ่มสมัคร', applying: 'เลือกบทบาทแล้ว รอกรอกใบสมัคร', applied: 'ส่งใบสมัครแล้ว ทีมกำลังดูผลงาน 👀',
     interview: 'ผ่านรอบผลงานแล้ว รอสัมภาษณ์ 🗓️', approved: 'ผ่านการคัดเลือกแล้ว 🎉', rejected: 'รอบนี้ยังไม่ผ่าน',
     active: 'เป็นทีมงาน HOOSE แล้ว 💙', blocked: 'บัญชีถูกระงับ'
   };
-  return card('สถานะของฉัน', 'สถานะของฉัน 📋', [line[u.status] || u.status, editor ? 'กดดูงานตัดของคุณได้ที่นี่ค่ะ' : 'กดดูรายละเอียดและอัปเดตโปรเจกต์ได้ที่นี่ค่ะ'],
+  return card('สถานะของฉัน', 'สถานะของฉัน 📋', [line[u.status] || u.status, editor ? (linked ? 'กดดูงานตัดของคุณได้ที่นี่ค่ะ' : 'สร้างบัญชีหรือเข้าสู่ระบบ HOOSE ให้เรียบร้อยก่อน แล้วจะดูงานตัดของคุณได้ค่ะ') : 'กดดูรายละเอียดและอัปเดตโปรเจกต์ได้ที่นี่ค่ะ'],
     url ? [{ label: editor ? 'งานตัดของฉัน' : 'เปิดดูสถานะ', uri: url, primary: true }] : []);
 }
 

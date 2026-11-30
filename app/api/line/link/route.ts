@@ -53,7 +53,7 @@ export async function POST(req: Request) {
 
   if (first) {
     const msgs = ACCOUNT_DONE_TEXTS.map(x => text(x));
-    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: lu.role, status: 'active' });
+    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: lu.role, status: 'active', profile_id: user.id });
     try { await push(lineUserId, msgs); } catch (e) { console.error('link push', (e as Error).message); }
     await db.from('line_messages').insert({ line_user_id: lineUserId, role: 'assistant', content: ACCOUNT_DONE_TEXTS.join('\n') });
   }
@@ -83,7 +83,7 @@ async function linkStaff(db: ReturnType<typeof sbAdmin>, lineUserId: string,
     const name = prof?.full_name || lu.full_name || '';
     const texts = [`ยินดีต้อนรับ${name ? 'คุณ' + name : ''} จาก${team.label} ค่ะ 🎉`, ACCOUNT_DONE_TEXTS[1]];
     const msgs = texts.map(x => text(x));
-    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: team.role, status: 'active' });
+    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: team.role, status: 'active', profile_id: uid });
     try { await push(lineUserId, msgs); } catch (e) { console.error('link push', (e as Error).message); }
     await db.from('line_messages').insert({ line_user_id: lineUserId, role: 'assistant', content: texts.join('\n') });
   }
