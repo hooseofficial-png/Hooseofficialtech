@@ -158,7 +158,9 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
 
     // Editor applicants: contact details, then the form; matched by their own email.
     if (u.role === 'editor' && ['new', 'applying'].includes(u.status)) {
-      const ed = await editorIntake(db, u, msg);
+      let ed = await editorIntake(db, u, msg);
+      if (ed) ed = await noRepeat(db, u, msg, ed, 0);
+      if (ed && !ed.length) { await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) }); return; }
       if (ed) {
         await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) },
           { line_user_id: userId, role: 'assistant', content: ed.map(m => m.type === 'text' ? (m as { text: string }).text : '[การ์ดแบบสอบถาม]').join('\n') }]);
@@ -168,8 +170,11 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     }
 
     // Application intake: fixed steps, no AI needed.
-    const out = await intake(db, u, msg);
+    let out = await intake(db, u, msg);
     if (out) {
+      const kept = await noRepeat(db, u, msg, out.map(t => text(t)), 0);
+      if (!kept.length) { await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) }); return; }
+      out = kept.map(m => (m as { text: string }).text);
       await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) }, { line_user_id: userId, role: 'assistant', content: out.join('\n') }]);
       await reply(ev.replyToken, out.map(t => text(t)));
       return;
@@ -188,10 +193,13 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     // No real answer: the person got their next step; the team sees the chat flagged on the admin page.
     if (ans.fallback && !!u.role) await db.from('line_users').update({ needs_attention: true, attention_at: new Date().toISOString(),
       attention_note: `น้องฮูสตอบไม่ได้: "${msg.slice(0, 120)}"` }).eq('line_user_id', userId);
-    const msgs: LineMessage[] = splitReply(ans.text).map(t => text(t));
+    let msgs: LineMessage[] = splitReply(ans.text).map(t => text(t));
+    msgs = await noRepeat(db, u, msg, msgs, 1); // the answer itself is already logged
+    if (!msgs.length) return;
     if (ans.card === 'welcome') msgs.push(welcomeCard(u.display_name));
     if (ans.card === 'form' && u.role === 'editor' && !(await lastBotTextBefore(db, userId)).includes('แบบสอบถาม')) msgs.push(nextStepCard('editor'));
     if (ans.card === 'status' && ['approved', 'active'].includes(u.status)) msgs.push(statusCard(u));
+    if (!msgs.length) return;
     msgs[msgs.length - 1] = quick(msgs[msgs.length - 1]);
     await reply(ev.replyToken, msgs);
   }
@@ -232,6 +240,28 @@ function editorNext(u: LineUser) {
   if (!u.email) return ASK_EMAIL_FIRST;
   if (!u.phone) return ASK_PHONE;
   return '';
+}
+
+const HOLD = 'รับทราบค่ะ 🙏 ทีม HOOSE จะช่วยตรวจสอบและตอบกลับในแชทนี้นะคะ';
+/**
+ * Never send the same text twice: a text the bot already sent in the last 2 days is dropped, the chat is tagged
+ * "มีปัญหา" for the team, and the person gets one short holding line instead (or nothing if they already had it).
+ * skip = how many of the newest bot messages to ignore (1 when this reply is already logged).
+ */
+async function noRepeat(db: ReturnType<typeof sbAdmin>, u: LineUser, userMsg: string, msgs: LineMessage[], skip: number): Promise<LineMessage[]> {
+  const since = new Date(Date.now() - 2 * 864e5).toISOString();
+  const { data } = await db.from('line_messages').select('content').eq('line_user_id', u.line_user_id).eq('role', 'assistant')
+    .gte('created_at', since).order('id', { ascending: false }).range(skip, skip + 11);
+  const said = new Set<string>();
+  for (const r of data || []) for (const part of (r.content || '').split('\n')) if (part.trim().length > 25) said.add(part.trim());
+  const isText = (m: LineMessage) => m.type === 'text' && said.has(((m as { text: string }).text || '').trim());
+  if (!msgs.some(isText)) return msgs;
+  const dup = msgs.filter(isText).map(m => (m as { text: string }).text.slice(0, 80)).join(' / ');
+  await db.from('line_users').update({ needs_attention: true, attention_at: new Date().toISOString(),
+    attention_note: `มีปัญหา · น้องฮูสเกือบส่งข้อความซ้ำ ("${dup}") หลังผู้ใช้พิมพ์ "${userMsg.slice(0, 80)}"` }).eq('line_user_id', u.line_user_id);
+  const rest = msgs.filter(m => !isText(m));
+  if (rest.some(m => m.type === 'text')) return rest;
+  return said.has(HOLD) ? rest : [text(HOLD), ...rest];
 }
 
 /** The bot's message before the one the assistant just stored (the assistant logs its own turn first). */
@@ -310,8 +340,11 @@ async function matchEditorForm(db: ReturnType<typeof sbAdmin>, u: LineUser, emai
   }
   if (!row) {
     // Second miss in a row: let it through for the team to check, so no one gets stuck.
-    if (!(await lastBotText(db, u.line_user_id)).startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')) return [NOT_FOUND(email)];
-    await done({ needs_attention: true, attention_at: now, attention_note: `ไม่พบใบสมัครใน Google Form ด้วยอีเมล ${email}${ph ? ' หรือเบอร์ ' + ph : ''} · ตรวจและผูกใบสมัครเองในหน้านี้` });
+    // Told once already (any time before, not only the last message): never send the same "not found" again.
+    const { data: told } = await db.from('line_messages').select('id').eq('line_user_id', u.line_user_id).eq('role', 'assistant')
+      .like('content', 'ยังไม่พบใบสมัครที่ใช้อีเมล%').limit(1);
+    if (!told?.length) return [NOT_FOUND(email)];
+    await done({ needs_attention: true, attention_at: now, attention_note: `มีปัญหา · ไม่พบใบสมัครใน Google Form ด้วยอีเมล ${email}${ph ? ' หรือเบอร์ ' + ph : ''} · กด “ยืนยันผลงาน” ที่การ์ดเส้นประใน Pipeline` });
     u.status = 'applied';
     return ['ทีม HOOSE จะตรวจใบสมัครของคุณให้ค่ะ 🙏 กรุณารอการยืนยันภายใน 1-3 วัน ในแชทนี้นะคะ ขอบคุณค่า'];
   }
