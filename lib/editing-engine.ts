@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { editingTasks, getTask } from './clickup';
 import { projectsOf, refLinks, type Project } from './editing';
-import { multicast, push } from './line';
+import { multicast, push, type LineMessage } from './line';
 import { dueSoonCard, projectAssignedCard, projectCallCard, projectDoneCard } from './line-cards';
 
 // Editing ↔ LINE. ClickUp is the operating system and is only READ here, never written:
@@ -77,6 +77,9 @@ export async function runChecks(db: SupabaseClient, onlyProject?: string) {
     already.add(k); log.push({ line_user_id: e.line_user_id, clickup_task_id: key, kind }); return true;
   };
   const nameOf = (e: Editor) => e.full_name || e.display_name || '';
+  // One push per person per run (LINE counts each push request per person, not each card), up to 5 cards per request.
+  const queue = new Map<string, LineMessage[]>();
+  const add = (id: string, m: LineMessage) => { const q = queue.get(id) || []; q.push(m); queue.set(id, q); };
 
   for (const p of all) {
     try {
@@ -84,7 +87,7 @@ export async function runChecks(db: SupabaseClient, onlyProject?: string) {
         if (!p.date_done || now - p.date_done > 2 * DAY) continue;
         const people = new Set<number>();
         for (const t of [...p.clips]) for (const a of t.assignees) people.add(a.id);
-        for (const id of people) { const e = byCu.get(id); if (e && once(e, p.id, 'done')) { await push(e.line_user_id, [projectDoneCard(p, nameOf(e))]); out.thanked++; } }
+        for (const id of people) { const e = byCu.get(id); if (e && once(e, p.id, 'done')) { add(e.line_user_id, projectDoneCard(p, nameOf(e))); out.thanked++; } }
         continue;
       }
       if (!p.due || !p.assignees.length) continue;
@@ -94,10 +97,15 @@ export async function runChecks(db: SupabaseClient, onlyProject?: string) {
         for (const a of p.assignees) {
           const e = byCu.get(a.id); if (!e) continue;
           const mine = p.open.filter(t => t.assignees.some(x => x.id === a.id));
-          if (once(e, key, 'due_soon')) { await push(e.line_user_id, [dueSoonCard({ ...p, open: mine.length ? mine : p.open, total: Math.max(1, p.clips.length) }, nameOf(e))]); out.dueSoon++; }
+          if (once(e, key, 'due_soon')) { add(e.line_user_id, dueSoonCard({ ...p, open: mine.length ? mine : p.open, total: Math.max(1, p.clips.length) }, nameOf(e))); out.dueSoon++; }
         }
       }
     } catch (e) { out.errors.push(`${p.name}: ${(e as Error).message.slice(0, 160)}`); }
+  }
+  for (const [id, msgs] of queue) {
+    for (let i = 0; i < msgs.length; i += 5) {
+      try { await push(id, msgs.slice(i, i + 5)); } catch (e) { out.errors.push(`push ${id}: ${(e as Error).message.slice(0, 120)}`); }
+    }
   }
   if (log.length) await db.from('line_reminders').upsert(log, { onConflict: 'line_user_id,clickup_task_id,kind', ignoreDuplicates: true });
   return out;
