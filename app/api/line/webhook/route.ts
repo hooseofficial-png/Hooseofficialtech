@@ -161,7 +161,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       const ed = await editorIntake(db, u, msg);
       if (ed) {
         await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) },
-          { line_user_id: userId, role: 'assistant', content: ed.map(m => m.type === 'text' ? (m as { text: string }).text : '[การ์ดกรอกใบสมัคร]').join('\n') }]);
+          { line_user_id: userId, role: 'assistant', content: ed.map(m => m.type === 'text' ? (m as { text: string }).text : '[การ์ดแบบสอบถาม]').join('\n') }]);
         await reply(ev.replyToken, ed);
         return;
       }
@@ -206,7 +206,7 @@ async function pickRole(db: ReturnType<typeof sbAdmin>, u: LineUser, role: strin
   if (role === 'editor' && fresh) {
     const q = editorNext(nu);
     const out: LineMessage[] = q ? [text(EDITOR_INTRO), text(q)] : [nextStepCard('editor')];
-    await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: q ? EDITOR_INTRO + '\n' + q : '[การ์ดกรอกใบสมัคร]' });
+    await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: q ? EDITOR_INTRO + '\n' + q : '[การ์ดแบบสอบถาม]' });
     await reply(replyToken, out);
     return;
   }
@@ -214,11 +214,11 @@ async function pickRole(db: ReturnType<typeof sbAdmin>, u: LineUser, role: strin
 }
 
 // ---------- Editor applicants: name → email → phone in chat, then the Google Form ----------
-const EDITOR_INTRO = 'ก่อนกรอกใบสมัคร ขอข้อมูลติดต่อ 3 ข้อสั้นๆ นะคะ 😊';
+const EDITOR_INTRO = 'ก่อนตอบแบบสอบถาม ขอข้อมูลติดต่อ 3 ข้อสั้นๆ นะคะ 😊';
 const ASK_NAME = 'กรุณาพิมพ์ชื่อ-นามสกุลจริงของคุณค่ะ';
-const ASK_EMAIL_FIRST = 'กรุณาพิมพ์อีเมลส่วนตัวของคุณค่ะ (ใช้อีเมลเดียวกันตอนกรอกใบสมัครนะคะ)';
+const ASK_EMAIL_FIRST = 'กรุณาพิมพ์อีเมลส่วนตัวของคุณค่ะ (ใช้อีเมลเดียวกันตอนตอบแบบสอบถามนะคะ)';
 const ASK_PHONE = 'กรุณาพิมพ์เบอร์โทรศัพท์ที่ติดต่อได้ค่ะ';
-const ASK_EMAIL = 'ขอบคุณค่ะ 🙏 กรุณาพิมพ์อีเมลที่คุณใช้กรอกใบสมัคร (Google Form) ในแชทนี้ เพื่อยืนยันว่าเป็นใบสมัครของคุณค่ะ';
+const ASK_EMAIL = 'ขอบคุณค่ะ 🙏 กรุณาพิมพ์อีเมลที่คุณใช้ตอบแบบสอบถาม ในแชทนี้ เพื่อยืนยันว่าเป็นของคุณค่ะ';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const cleanEmail = (x: string) => x.trim().toLowerCase().replace(/[\u200b\s]/g, '');
 const phoneDigits = (x: string) => { const d = x.replace(/\D/g, '').replace(/^66/, '0'); return /^0\d{8,9}$/.test(d) ? d : ''; };
@@ -251,7 +251,7 @@ async function editorIntake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: st
   const next = async (): Promise<LineMessage[]> => {
     const q = editorNext(u);
     if (q) return [text(q)];
-    return [text(`ขอบคุณค่ะคุณ${u.full_name} ได้รับข้อมูลติดต่อครบแล้ว ✨`), nextStepCard('editor')];
+    return [text(`ขอบคุณค่ะคุณ${u.full_name} 😊 ขั้นตอนถัดไป ตอบแบบสอบถามสั้นๆ ใช้เวลาไม่เกิน 5 นาที เพื่อเก็บข้อมูลไว้ประเมินผลงานและการว่าจ้างในอนาคตนะคะ`), nextStepCard('editor')];
   };
 
   if (DONE_WORD.test(msg)) {
@@ -288,7 +288,7 @@ async function matchEditorForm(db: ReturnType<typeof sbAdmin>, u: LineUser, emai
   if (!f.ok) {
     await done({ needs_attention: true, attention_at: now, attention_note: `อ่าน Google Sheets ไม่ได้ · ตรวจใบสมัครของ ${email} เอง` });
     u.status = 'applied';
-    return ['ได้รับข้อมูลแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ในแชทนี้นะคะ'];
+    return ['ได้รับข้อมูลแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ภายใน 1-3 วัน ในแชทนี้นะคะ ขอบคุณค่า'];
   }
   const ph = phoneDigits(u.phone || '');
   const row = f.rows.find(r => r.email === email) || (ph ? f.rows.find(r => phoneDigits(r.phone) === ph) : undefined);
@@ -297,7 +297,7 @@ async function matchEditorForm(db: ReturnType<typeof sbAdmin>, u: LineUser, emai
     if (!(await lastBotText(db, u.line_user_id)).startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')) return [NOT_FOUND(email)];
     await done({ needs_attention: true, attention_at: now, attention_note: `ไม่พบใบสมัครใน Google Form ด้วยอีเมล ${email}${ph ? ' หรือเบอร์ ' + ph : ''} · ตรวจและผูกใบสมัครเองในหน้านี้` });
     u.status = 'applied';
-    return ['ทีม HOOSE จะตรวจใบสมัครของคุณให้ค่ะ 🙏 กรุณารอการยืนยันในแชทนี้นะคะ'];
+    return ['ทีม HOOSE จะตรวจใบสมัครของคุณให้ค่ะ 🙏 กรุณารอการยืนยันภายใน 1-3 วัน ในแชทนี้นะคะ ขอบคุณค่า'];
   }
   const { data: other } = await db.from('line_users').select('line_user_id').eq('email', row.email).neq('line_user_id', u.line_user_id).limit(1);
   if (other?.length && row.email) {
@@ -312,7 +312,7 @@ async function matchEditorForm(db: ReturnType<typeof sbAdmin>, u: LineUser, emai
   if (!u.phone && row.phone) fill.phone = row.phone.slice(0, 40);
   await done(fill);
   u.status = 'applied';
-  return [`ได้รับใบสมัครของคุณ${u.full_name || row.name || ''}เรียบร้อยแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ในแชทนี้นะคะ`];
+  return [`ได้รับใบสมัครของคุณ${u.full_name || row.name || ''}เรียบร้อยแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ภายใน 1-3 วัน ในแชทนี้นะคะ ขอบคุณค่า`];
 }
 
 const BEST_WORK_CREW = 'กรุณาส่งลิงก์ผลงานในกองถ่ายที่ดีที่สุดของคุณ (Google Drive, YouTube, Vimeo หรือ Portfolio) ค่ะ ' + FINISH_HINT;
