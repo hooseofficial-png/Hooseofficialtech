@@ -81,14 +81,31 @@ export const DONE_RE = /^(เสร็จสิ้น|เสร็จสิ้�
 // ---------- funnel cards ----------
 
 export function welcomeCard(name?: string): LineMessage {
-  return card('ยินดีต้อนรับสู่ HOOSE · เลือกบทบาทของคุณ',
-    `ยินดีต้อนรับ${name ? 'คุณ' + name : ''} สู่ HOOSE`,
-    ['กรุณาเลือกบทบาทของคุณด้านล่างเพื่อเริ่มต้นค่ะ'],
+  return card('ยินดีต้อนรับสู่ HOOSE · คุณคือใคร?',
+    `ยินดีต้อนรับ${name ? 'คุณ' + name : ''} สู่ HOOSE 👋`,
+    ['คุณคือใครคะ? เลือกด้านล่างได้เลยค่ะ 😊'],
     [
-      { label: 'นักตัดต่อ (Editor)', data: 'action=role&v=editor', display: 'นักตัดต่อ', primary: true },
-      { label: 'ทีมโปรดักชัน', data: 'action=role&v=crew', display: 'ทีมโปรดักชัน' },
-      { label: 'PM / Producer', data: 'action=role&v=manager', display: 'PM / Producer' }
+      { label: '🔑 ทีมงาน HOOSE · เข้าสู่ระบบ', data: 'action=who&v=staff', display: 'ฉันเป็นทีมงาน HOOSE', primary: true },
+      { label: '🙋 สมัครงานกับ HOOSE', data: 'action=who&v=apply', display: 'สมัครงาน' }
     ]);
+}
+
+/** "สมัครงาน" → which position. */
+export function applyRoleCard(): LineMessage {
+  return card('สมัครงาน · เลือกตำแหน่ง', 'สมัครตำแหน่งไหนคะ? ✨',
+    ['เลือกตำแหน่งที่ต้องการสมัครด้านล่างค่ะ'],
+    [
+      { label: '✂️ นักตัดต่อ (Editor)', data: 'action=role&v=editor', display: 'นักตัดต่อ', primary: true },
+      { label: '🎬 ทีมงานโปรดักชัน', data: 'action=role&v=crew', display: 'ทีมงานโปรดักชัน' }
+    ]);
+}
+
+/** "ทีมงาน HOOSE" → sign in / sign up; the app checks which team the account belongs to. */
+export function staffLoginCard(linkToken: string): LineMessage {
+  return card('ทีมงาน HOOSE · เข้าสู่ระบบ', 'เข้าสู่ระบบทีมงาน HOOSE 🔑',
+    ['กดปุ่มด้านล่างเพื่อเข้าสู่ระบบ หรือสร้างบัญชีถ้ายังไม่มีค่ะ',
+     'น้องฮูสจะเช็กว่าคุณอยู่ทีมไหน แล้วเป็นผู้ช่วยของคุณต่อได้เลยค่ะ 💙'],
+    [{ label: 'เข้าสู่ระบบ / สร้างบัญชี', uri: accountUrl(linkToken) + '&staff=1', primary: true }]);
 }
 
 export function nextStepCard(role: string): LineMessage {
