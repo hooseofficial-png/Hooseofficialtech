@@ -21,8 +21,9 @@ function progress(u: U) {
   const tick = (ok: boolean, label: string) => `${ok ? '[เรียบร้อย]' : '[ยังไม่ครบ]'} ${label}`;
   const steps = [tick(!!u.role, 'เลือกบทบาท')];
   if (u.role === 'crew') steps.push(tick(!!u.full_name, 'ชื่อ'), tick(!!u.position, 'ตำแหน่ง'));
-  if (u.role === 'editor') steps.push('- กรอกใบสมัคร (Google Form)');
-  steps.push(tick(!!u.portfolio_url, 'ลิงก์ผลงาน'), '- พิมพ์ "เสร็จสิ้น"');
+  if (u.role === 'editor') steps.push('- กรอกและส่งใบสมัคร (Google Form)');
+  else steps.push(tick(!!u.portfolio_url, 'ลิงก์ผลงาน'));
+  steps.push('- พิมพ์ "เสร็จสิ้น"');
   return steps.join('\n');
 }
 
@@ -30,6 +31,7 @@ function nextStep(u: U) {
   if (!u.role) return 'กรุณาพิมพ์ "เมนู" เพื่อเลือกบทบาทค่ะ';
   if (u.role === 'crew' && !u.full_name) return 'กรุณาพิมพ์ชื่อ-นามสกุลในแชทนี้ค่ะ';
   if (u.role === 'crew' && !u.position) return 'กรุณาพิมพ์ตำแหน่งที่ทำในกองถ่ายค่ะ';
+  if (u.role === 'editor') return 'กรุณากดปุ่ม "กรอกใบสมัคร" ในการ์ดด้านบน เมื่อส่งฟอร์มแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ';
   if (!u.portfolio_url) return 'กรุณาส่งลิงก์ผลงานในแชทนี้ แล้วพิมพ์ "เสร็จสิ้น" ค่ะ';
   return 'หากส่งครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ค่ะ';
 }
@@ -39,6 +41,7 @@ function reAsk(u: U, name: string) {
   const who = name ? `คุณ${name} ` : '';
   if (['new', 'applying'].includes(u.status)) {
     if (!u.role) return '';
+    if (u.role === 'editor') return nextStep(u);
     return u.portfolio_url ? `หาก${who}ส่งผลงานครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ` : nextStep(u);
   }
   if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดคุย" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;

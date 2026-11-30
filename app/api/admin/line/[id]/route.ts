@@ -4,6 +4,7 @@ import { requireAdmin, STATUSES } from '@/lib/admin';
 import { push, signLink, text } from '@/lib/line';
 import { MEETING_URL, resultCard, withQuickMenu } from '@/lib/line-cards';
 import { docLinks } from '@/lib/line-docs';
+import { formRows, rowPatch } from '@/lib/gform';
 
 // Admin · one applicant: profile + chat history (GET), change status / note and optionally message them on LINE (PATCH).
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,7 @@ export async function GET(_: Request, { params }: { params: { id: string } }) {
 
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   if (!(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const b = await req.json().catch(() => ({})) as { status?: string; note?: string; notify?: string; memory?: string; resolve?: boolean; interview_url?: string; clickup_user_id?: number | null };
+  const b = await req.json().catch(() => ({})) as { status?: string; note?: string; notify?: string; memory?: string; resolve?: boolean; interview_url?: string; clickup_user_id?: number | null; form_ts?: number };
   const patch: Record<string, unknown> = {};
   if (b.status !== undefined) {
     if (!(STATUSES as readonly string[]).includes(b.status)) return NextResponse.json({ error: 'bad status' }, { status: 400 });
@@ -39,6 +40,12 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   if (b.clickup_user_id !== undefined) patch.clickup_user_id = b.clickup_user_id ? Number(b.clickup_user_id) : null;
   if (b.resolve) { patch.needs_attention = false; patch.attention_note = ''; }
   const db = sbAdmin();
+  // Attach a Google Form response to this person (when it wasn't matched automatically).
+  if (b.form_ts) {
+    const row = (await formRows(db)).rows.find(r => r.ts === Number(b.form_ts));
+    if (!row) return NextResponse.json({ error: 'ไม่พบใบสมัครนี้ใน Google Sheets' }, { status: 404 });
+    Object.assign(patch, rowPatch(row));
+  }
   if (Object.keys(patch).length) {
     const { error } = await db.from('line_users').update(patch).eq('line_user_id', params.id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });

@@ -69,7 +69,7 @@ export function withQuickMenu(m: LineMessage, u: { role: string | null; status: 
 
 /** Sent (as 2 bubbles) when an applicant finishes: a compliment, then what happens next. */
 export const DONE_TEXTS = [
-  'ได้รับใบสมัครและผลงานของคุณเรียบร้อยแล้วค่ะ ทีม HOOSE จะพิจารณาและแจ้งผลในแชทนี้ค่ะ'
+  'ได้รับใบสมัครและผลงานของคุณเรียบร้อยแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ในแชทนี้นะคะ'
 ];
 export const DONE_TEXT = DONE_TEXTS.join('\n');
 
@@ -85,7 +85,7 @@ export function welcomeCard(name?: string): LineMessage {
     `ยินดีต้อนรับ${name ? 'คุณ' + name : ''} สู่ HOOSE 👋`,
     ['คุณคือใครคะ? เลือกด้านล่างได้เลยค่ะ 😊'],
     [
-      { label: 'สมัครงาน', data: 'action=who&v=apply', display: 'สมัครงาน', primary: true },
+      { label: 'สมัครนักตัดต่อ', data: 'action=who&v=apply', display: 'สมัครนักตัดต่อ', primary: true },
       { label: 'เข้าสู่ระบบ HOOSE', data: 'action=who&v=staff', display: 'เข้าสู่ระบบ HOOSE' }
     ]);
 }
@@ -110,7 +110,7 @@ export function staffLoginCard(linkToken: string): LineMessage {
 
 export function nextStepCard(role: string): LineMessage {
   if (role === 'editor') return card('สมัครนักตัดต่อ · กรอกใบสมัคร', 'สมัครนักตัดต่อ',
-    ['1. กดปุ่ม "กรอกใบสมัคร" ด้านล่าง', '2. ส่งลิงก์ผลงานที่ดีที่สุดในแชทนี้', '3. พิมพ์ "เสร็จสิ้น" ในแชทนี้'],
+    ['1. กดปุ่ม "กรอกใบสมัคร" ด้านล่าง กรอกให้ครบ (ใส่ลิงก์ผลงานในฟอร์ม) แล้วกดส่ง', '2. พิมพ์ "เสร็จสิ้น" ในแชทนี้ แล้วรอการยืนยันจากทีมค่ะ'],
     [{ label: 'กรอกใบสมัคร', uri: EDITOR_APPLY_FORM, primary: true }]);
   if (role === 'crew') return { type: 'text', text: 'กรุณาพิมพ์ชื่อ-นามสกุลของคุณค่ะ' };
   return card('PM / Producer · เปิดแอป HOOSE', 'PM / Producer',

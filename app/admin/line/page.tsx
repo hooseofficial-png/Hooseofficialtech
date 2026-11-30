@@ -97,6 +97,10 @@ const STAGES = [
 
 function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
   const [busy, setBusy] = useState('');
+  // Google Form applications not finished in LINE yet (no "เสร็จสิ้น", or not linked to a LINE person).
+  const [formRowsNew, setFormRowsNew] = useState<FRow[]>([]);
+  useEffect(() => { fetch('/api/admin/gform').then(r => r.json()).then(j => setFormRowsNew((j.rows || []).filter((r: FRow) =>
+    Date.now() - r.ts < 14 * DAY && (!r.matched || ['new', 'applying'].includes(r.matched.status))))).catch(() => {}); }, [users]);
   async function move(u: U, status: string, label: string) {
     const name = u.full_name || u.display_name || 'ผู้สมัคร';
     setBusy(u.line_user_id);
@@ -119,6 +123,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
     }
   };
   return <>
+    <FormSheet />
     <Docs />
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(220px, 1fr))', gap: 12, overflowX: 'auto', paddingBottom: 6 }}>
       {STAGES.map(st => {
@@ -130,7 +135,18 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
               <div className="between"><b style={{ fontSize: 14 }}>{st.title}</b><span className="chip">{list.length}</span></div>
               <span className="mut" style={{ fontSize: 11 }}>{st.hint}</span>
             </div>
-            {list.length === 0 ? <span className="mut" style={{ fontSize: 12, padding: '6px 4px' }}>ว่าง</span> : list.map(u => {
+            {st.key === 'applied' && formRowsNew.map(r => (
+              <article key={'f' + r.ts} className="card" style={{ padding: 12, gap: 6, borderStyle: 'dashed' }}>
+                <div style={{ minWidth: 0 }}>
+                  {r.matched ? <Link href={`/admin/line/${r.matched.id}`} className="ell" style={{ fontWeight: 700, color: 'var(--ink)', display: 'block', fontSize: 14 }}>{r.name || r.matched.name}</Link>
+                    : <b className="ell" style={{ display: 'block', fontSize: 14 }}>{r.name || r.email || 'ไม่ทราบชื่อ'}</b>}
+                  <span className="mut" style={{ fontSize: 11 }}>Google Form · {fmt(new Date(r.ts).toISOString())}</span>
+                </div>
+                {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" className="ell" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ดูผลงาน</a>}
+                <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }}>{r.matched ? 'ยังไม่พิมพ์ “เสร็จสิ้น” ใน LINE' : 'ยังไม่ผูก LINE'}</span>
+                {r.matched && <div className="row" style={{ gap: 6 }}><button className="btn p sm" disabled={!!busy} onClick={() => { const m = users.find(x => x.line_user_id === r.matched!.id); if (m) move(m, 'interview', 'ผ่าน → นัดคุย'); }}>✓ ผ่าน · นัดคุย</button></div>}
+              </article>))}
+            {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '6px 4px' }}>ว่าง</span> : list.map(u => {
               const name = u.full_name || u.display_name || 'ไม่ทราบชื่อ';
               return (
                 <article key={u.line_user_id} className="card" style={{ padding: 12, gap: 8 }}>
@@ -150,6 +166,59 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
       })}
     </div>
   </>;
+}
+
+type FRow = { ts: number; name: string; email: string; phone: string; portfolio: string; matched: { id: string; name: string; status: string } | null };
+/** Editor applications read from the Google Form responses sheet (read only) + one-time setup. */
+function FormSheet() {
+  const [d, setD] = useState<{ configured: boolean; ok: boolean; error: string; url: string; script: string; rows: FRow[] } | null>(null);
+  const [setup, setSetup] = useState(false); const [url, setUrl] = useState(''); const [busy, setBusy] = useState(false);
+  const load = () => fetch('/api/admin/gform').then(r => r.json()).then(j => { setD(j); setUrl(j.url || ''); });
+  useEffect(() => { load(); }, []);
+  async function save() {
+    setBusy(true);
+    const r = await fetch('/api/admin/gform', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    const j = await r.json().catch(() => ({})); setBusy(false);
+    toast(!r.ok ? (j.error || 'บันทึกไม่สำเร็จ') : j.ok ? `เชื่อมแล้ว · พบ ${j.count} ใบสมัคร` : `บันทึกแล้ว แต่อ่านชีตไม่ได้: ${j.error}`);
+    if (r.ok && j.ok) setSetup(false);
+    load();
+  }
+  if (!d) return null;
+  const open = setup || !d.ok;
+  return (
+    <section className="card" style={{ gap: 10, padding: '14px 16px' }}>
+      <div className="between" style={{ gap: 10, flexWrap: 'wrap' }}>
+        <div><b style={{ fontSize: 14 }}>ใบสมัครนักตัดต่อจาก Google Form</b>
+          <div className="mut" style={{ fontSize: 12 }}>{d.ok ? `เชื่อม Google Sheets แล้ว · ผู้สมัครพิมพ์ “เสร็จสิ้น” แล้วระบบดึงใบสมัครมาใส่ให้เอง` : d.configured ? `อ่านชีตไม่ได้: ${d.error}` : 'ยังไม่ได้เชื่อม · ทำครั้งเดียวตามขั้นตอนด้านล่าง'}</div></div>
+        {d.ok && <button className="btn sm ghost" onClick={() => setSetup(!setup)}>{setup ? 'ปิด' : 'ตั้งค่า'}</button>}
+      </div>
+      {d.ok && !setup && (d.rows.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {d.rows.slice(0, 8).map(r => (
+          <div key={r.ts} className="between" style={{ gap: 8, fontSize: 13 }}>
+            <span className="ell" style={{ minWidth: 0 }}><b>{r.name || r.email || 'ไม่ทราบชื่อ'}</b> <span className="mut">· {fmt(new Date(r.ts).toISOString())}</span></span>
+            <span className="row" style={{ gap: 10, flexShrink: 0 }}>
+              {r.portfolio && /^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ผลงาน</a>}
+              {r.matched ? <Link href={`/admin/line/${r.matched.id}`} className="chip">LINE · {r.matched.name}</Link> : <span className="chip o">ยังไม่ผูก LINE</span>}
+            </span>
+          </div>))}
+      </div> : <span className="mut" style={{ fontSize: 12 }}>ยังไม่มีใบสมัคร</span>)}
+      {open && (
+        <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+          <li>เปิดชีตคำตอบของฟอร์ม “แบบสอบถามก่อนการจ้างงาน นักตัดต่อวิดีโอ (Responses)” → เมนู <b>ส่วนขยาย → Apps Script</b></li>
+          <li>ลบโค้ดเดิม วางโค้ดนี้ แล้วกดบันทึก
+            <textarea readOnly className="in-t" value={d.script} style={{ height: 120, padding: 8, fontFamily: 'monospace', fontSize: 11, marginTop: 6 }} onFocus={e => e.target.select()} />
+            <button className="btn sm" style={{ marginTop: 6 }} onClick={() => { navigator.clipboard?.writeText(d.script); toast('คัดลอกโค้ดแล้ว'); }}>คัดลอกโค้ด</button></li>
+          <li>กด <b>ทำให้ใช้งานได้ (Deploy) → การทำให้ใช้งานได้รายการใหม่ → เว็บแอป</b> · เรียกใช้ในฐานะ: <b>ฉัน</b> · ผู้มีสิทธิ์เข้าถึง: <b>ทุกคน</b> → อนุญาตสิทธิ์</li>
+          <li>ด้านบนของ Apps Script เลือกฟังก์ชัน <b>setup</b> แล้วกด <b>เรียกใช้ (Run)</b> 1 ครั้ง → อนุญาตสิทธิ์ (เปิด trigger: ส่งฟอร์มเมื่อไหร่ ผลงานขึ้นหน้านี้ทันที)</li>
+          <li>คัดลอก <b>URL ของเว็บแอป</b> (ลงท้ายด้วย /exec) มาวางที่นี่
+            <div className="row" style={{ gap: 6, marginTop: 6 }}>
+              <input className="in-t" placeholder="https://script.google.com/macros/s/…/exec" value={url} onChange={e => setUrl(e.target.value)} />
+              <button className="btn p sm" disabled={busy} onClick={save}>{busy ? 'กำลังเชื่อม…' : 'เชื่อม'}</button>
+            </div></li>
+          <li className="mut" style={{ fontSize: 12 }}>สคริปต์อ่านอย่างเดียว ไม่แก้ชีต · ต้องมีรหัสในโค้ดจึงจะอ่านได้ · แก้โค้ดแล้วต้อง Deploy เวอร์ชันใหม่</li>
+        </ol>)}
+    </section>
+  );
 }
 
 /** PDFs sent with the "คุยเสร็จ · ส่งเอกสาร" step. */
