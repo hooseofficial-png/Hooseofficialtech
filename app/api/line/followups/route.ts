@@ -16,13 +16,13 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
-type U = { line_user_id: string; display_name: string; full_name: string; role: string | null; status: string; position: string; portfolio_url: string; created_at: string; profile_id: string | null; interview_booked_at: string | null; status_changed_at: string | null };
+type U = { line_user_id: string; display_name: string; full_name: string; email: string; phone: string; role: string | null; status: string; position: string; portfolio_url: string; created_at: string; profile_id: string | null; interview_booked_at: string | null; status_changed_at: string | null };
 
 function progress(u: U) {
   const tick = (ok: boolean, label: string) => `${ok ? '[เรียบร้อย]' : '[ยังไม่ครบ]'} ${label}`;
   const steps = [tick(!!u.role, 'เลือกบทบาท')];
   if (u.role === 'crew') steps.push(tick(!!u.full_name, 'ชื่อ'), tick(!!u.position, 'ตำแหน่ง'));
-  if (u.role === 'editor') steps.push('- กรอกและส่งใบสมัคร (Google Form)');
+  if (u.role === 'editor') steps.push(tick(!!u.full_name, 'ชื่อจริง'), tick(!!u.email, 'อีเมล'), tick(!!u.phone, 'เบอร์โทร'), '- กรอกและส่งใบสมัคร (Google Form)');
   else steps.push(tick(!!u.portfolio_url, 'ลิงก์ผลงาน'));
   steps.push('- พิมพ์ "เสร็จสิ้น"');
   return steps.join('\n');
@@ -32,6 +32,9 @@ function nextStep(u: U) {
   if (!u.role) return 'กรุณาพิมพ์ "เมนู" เพื่อเลือกบทบาทค่ะ';
   if (u.role === 'crew' && !u.full_name) return 'กรุณาพิมพ์ชื่อ-นามสกุลในแชทนี้ค่ะ';
   if (u.role === 'crew' && !u.position) return 'กรุณาพิมพ์ตำแหน่งที่ทำในกองถ่ายค่ะ';
+  if (u.role === 'editor' && !u.full_name) return 'กรุณาพิมพ์ชื่อ-นามสกุลจริงของคุณในแชทนี้ค่ะ';
+  if (u.role === 'editor' && !u.email) return 'กรุณาพิมพ์อีเมลส่วนตัวของคุณในแชทนี้ค่ะ';
+  if (u.role === 'editor' && !u.phone) return 'กรุณาพิมพ์เบอร์โทรศัพท์ที่ติดต่อได้ในแชทนี้ค่ะ';
   if (u.role === 'editor') return 'กรุณากดปุ่ม "กรอกใบสมัคร" ในการ์ดด้านบน เมื่อส่งฟอร์มแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ';
   if (!u.portfolio_url) return 'กรุณาส่งลิงก์ผลงานในแชทนี้ แล้วพิมพ์ "เสร็จสิ้น" ค่ะ';
   return 'หากส่งครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ค่ะ';
@@ -42,6 +45,7 @@ function reAsk(u: U, name: string, lastBot = '', formSeen: boolean | null = null
   const who = name ? `คุณ${name} ` : '';
   if (['new', 'applying'].includes(u.status)) {
     if (!u.role) return '';
+    if (u.role === 'editor' && (!u.full_name || !u.email || !u.phone)) return nextStep(u);
     if (u.role === 'editor') return lastBot.startsWith('ขอบคุณค่ะ 🙏 กรุณาพิมพ์อีเมล') || lastBot.startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')
       ? 'กรุณาพิมพ์อีเมลที่คุณใช้กรอกใบสมัคร (Google Form) ในแชทนี้ค่ะ'
       // Checked against the form responses: a new one arrived after they started → ask them to type เสร็จสิ้น.
@@ -62,7 +66,7 @@ export async function POST(req: Request) {
   if (!key || req.headers.get('x-cron-key') !== key) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
 
   const now = Date.now();
-  const { data: people } = await db.from('line_users').select('line_user_id, display_name, full_name, role, status, position, portfolio_url, created_at, profile_id, interview_booked_at, status_changed_at')
+  const { data: people } = await db.from('line_users').select('line_user_id, display_name, full_name, email, phone, role, status, position, portfolio_url, created_at, profile_id, interview_booked_at, status_changed_at')
     .in('status', ['new', 'applying', 'interview', 'onboarding', 'approved']).eq('following', true).gte('created_at', new Date(now - 60 * DAY).toISOString());
   if (!people?.length) return NextResponse.json({ ok: true, sent: 0 });
   const ids = people.map(p => p.line_user_id);

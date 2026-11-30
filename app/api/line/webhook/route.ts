@@ -28,7 +28,7 @@ type LineEvent = {
 };
 
 const MENU = /^(เมนู|menu|เริ่มใหม่|start)$/i;
-const USER_COLS = 'line_user_id, display_name, full_name, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at';
+const USER_COLS = 'line_user_id, display_name, full_name, phone, email, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at';
 const LOGIN = /^(เข้าสู่ระบบ|ล็อกอิน|login|sign ?in|ทีมงาน|ทีมงาน hoose)$/i;
 const APPLY = /^(สมัคร|ใบสมัคร|apply|liff|ฟอร์ม|ฟอร์มสมัคร)$/i;
 const STATUS = /^(สถานะ|สถานะของฉัน|สถานะงาน|status|เช็กสถานะ|เช็คสถานะ)$/i;
@@ -147,6 +147,17 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       return;
     }
 
+    // Editor applicants: contact details, then the form; matched by their own email.
+    if (u.role === 'editor' && ['new', 'applying'].includes(u.status)) {
+      const ed = await editorIntake(db, u, msg);
+      if (ed) {
+        await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) },
+          { line_user_id: userId, role: 'assistant', content: ed.map(m => m.type === 'text' ? (m as { text: string }).text : '[การ์ดกรอกใบสมัคร]').join('\n') }]);
+        await reply(ev.replyToken, ed);
+        return;
+      }
+    }
+
     // Application intake: fixed steps, no AI needed.
     const out = await intake(db, u, msg);
     if (out) {
@@ -178,46 +189,116 @@ async function pickRole(db: ReturnType<typeof sbAdmin>, u: LineUser, role: strin
   const status = fresh ? 'applying' : u.status;
   await db.from('line_users').update({ role, status, ...(fresh ? { status_changed_at: new Date().toISOString() } : {}) }).eq('line_user_id', u.line_user_id);
   const nu = { ...u, role, status };
+  if (role === 'editor' && fresh) {
+    const q = editorNext(nu);
+    const out: LineMessage[] = q ? [text(EDITOR_INTRO), text(q)] : [nextStepCard('editor')];
+    await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: q ? EDITOR_INTRO + '\n' + q : '[การ์ดกรอกใบสมัคร]' });
+    await reply(replyToken, out);
+    return;
+  }
   await reply(replyToken, [role === 'crew' && fresh ? text(crewPrompt(nu)) : nextStepCard(role)]);
 }
 
+// ---------- Editor applicants: name → email → phone in chat, then the Google Form ----------
+const EDITOR_INTRO = 'ก่อนกรอกใบสมัคร ขอข้อมูลติดต่อ 3 ข้อสั้นๆ นะคะ 😊';
+const ASK_NAME = 'กรุณาพิมพ์ชื่อ-นามสกุลจริงของคุณค่ะ';
+const ASK_EMAIL_FIRST = 'กรุณาพิมพ์อีเมลส่วนตัวของคุณค่ะ (ใช้อีเมลเดียวกันตอนกรอกใบสมัครนะคะ)';
+const ASK_PHONE = 'กรุณาพิมพ์เบอร์โทรศัพท์ที่ติดต่อได้ค่ะ';
 const ASK_EMAIL = 'ขอบคุณค่ะ 🙏 กรุณาพิมพ์อีเมลที่คุณใช้กรอกใบสมัคร (Google Form) ในแชทนี้ เพื่อยืนยันว่าเป็นใบสมัครของคุณค่ะ';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
-const NOT_FOUND = (e: string) => `ยังไม่พบใบสมัครที่ใช้อีเมล ${e} ค่ะ กรุณาตรวจว่ากดส่งฟอร์มแล้ว และพิมพ์อีเมลเดียวกับที่กรอกในฟอร์มอีกครั้งค่ะ`;
+const cleanEmail = (x: string) => x.trim().toLowerCase().replace(/[\u200b\s]/g, '');
+const phoneDigits = (x: string) => { const d = x.replace(/\D/g, '').replace(/^66/, '0'); return /^0\d{8,9}$/.test(d) ? d : ''; };
+const NOT_FOUND = (e: string) => `ยังไม่พบใบสมัครที่ใช้อีเมล ${e} ค่ะ กรุณาตรวจว่ากดส่งฟอร์มแล้ว ถ้าในฟอร์มใช้อีเมลอื่น พิมพ์อีเมลนั้นในแชทนี้ได้เลยค่ะ`;
+
+/** The next contact detail to ask an editor applicant for ('' = all given). Never asks twice. */
+function editorNext(u: LineUser) {
+  if (!u.full_name) return ASK_NAME;
+  if (!u.email) return ASK_EMAIL_FIRST;
+  if (!u.phone) return ASK_PHONE;
+  return '';
+}
+
+async function lastBotText(db: ReturnType<typeof sbAdmin>, id: string) {
+  const { data } = await db.from('line_messages').select('content').eq('line_user_id', id).eq('role', 'assistant').order('id', { ascending: false }).limit(1).maybeSingle();
+  return data?.content || '';
+}
 
 /**
- * Editor application: the Google Form response is linked ONLY by the email the applicant types here
- * (never by timing), so one person's data can never land on another person.
+ * Editor applicants while applying. Returns the reply, or null to let the AI answer (questions, small talk).
+ * Their own name / email / phone are kept from the chat; the Google Form response is matched ONLY by
+ * that email (or phone), never by timing, so one person's data can never land on another person.
  */
-async function confirmEditorEmail(db: ReturnType<typeof sbAdmin>, u: LineUser, raw: string): Promise<string[]> {
-  const email = raw.trim().toLowerCase().replace(/[\u200b\s]/g, '');
+async function editorIntake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: string): Promise<LineMessage[] | null> {
+  const last = await lastBotText(db, u.line_user_id);
+  const save = async (patch: Record<string, string>) => {
+    await db.from('line_users').update({ ...patch, status: 'applying' }).eq('line_user_id', u.line_user_id);
+    Object.assign(u, patch);
+  };
+  const next = async (): Promise<LineMessage[]> => {
+    const q = editorNext(u);
+    if (q) return [text(q)];
+    return [text(`ขอบคุณค่ะคุณ${u.full_name} ได้รับข้อมูลติดต่อครบแล้ว ✨`), nextStepCard('editor')];
+  };
+
+  if (DONE_WORD.test(msg)) {
+    if (!u.email) return [text(ASK_EMAIL)];
+    return (await matchEditorForm(db, u, u.email)).map(t => text(t));
+  }
+  if (EMAIL_RE.test(cleanEmail(msg))) {
+    const email = cleanEmail(msg);
+    // After the form: an email typed here is the one used in the form → match with it.
+    if (last.endsWith(ASK_EMAIL) || last.startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')) return (await matchEditorForm(db, u, email)).map(t => text(t));
+    const { data: other } = await db.from('line_users').select('line_user_id').eq('email', email).neq('line_user_id', u.line_user_id).limit(1);
+    if (other?.length) return [text('อีเมลนี้ถูกใช้สมัครกับบัญชี LINE อื่นแล้วค่ะ กรุณาพิมพ์อีเมลอื่น หรือติดต่อทีม HOOSE ค่ะ')];
+    await save({ email });
+    return next();
+  }
+  if (last.endsWith(ASK_NAME) && !u.full_name && msg.length <= 80 && !URL_RE.test(msg) && !QUESTION.test(msg)) {
+    await save({ full_name: msg.replace(/^(ชื่อ|ผม|ฉัน|ดิฉัน|หนู)\s*/, '').trim().slice(0, 120) });
+    return next();
+  }
+  if (last.endsWith(ASK_EMAIL_FIRST) && !u.email) return [text('รูปแบบอีเมลไม่ถูกต้องค่ะ กรุณาพิมพ์อีกครั้ง เช่น name@gmail.com')];
+  const ph = phoneDigits(msg);
+  if (ph && !u.phone) { await save({ phone: ph }); return next(); }
+  if (last.endsWith(ASK_PHONE) && !u.phone) return [text('รูปแบบเบอร์ไม่ถูกต้องค่ะ กรุณาพิมพ์เบอร์ 10 หลัก เช่น 0812345678')];
+  if (URL_RE.test(msg)) return [text(editorNext(u) || 'รับทราบค่ะ กรุณาใส่ลิงก์ผลงานในใบสมัคร (Google Form) เมื่อกดส่งฟอร์มแล้ว พิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ')];
+  return null;
+}
+
+/** "เสร็จสิ้น": find this person's Google Form response by their email (or phone) and move them to review. */
+async function matchEditorForm(db: ReturnType<typeof sbAdmin>, u: LineUser, emailRaw: string): Promise<string[]> {
+  const email = cleanEmail(emailRaw);
   const now = new Date().toISOString();
+  const done = (extra: Record<string, unknown>) => db.from('line_users').update({ status: 'applied', applied_at: now, status_changed_at: now, ...extra }).eq('line_user_id', u.line_user_id);
   const f = await formRows(db);
   if (!f.ok) {
-    // Sheet not reachable: accept, and let the team check by hand.
-    await db.from('line_users').update({ status: 'applied', applied_at: now, status_changed_at: now, needs_attention: true, attention_at: now,
-      attention_note: `อ่าน Google Sheets ไม่ได้ · ผู้สมัครแจ้งอีเมล ${email}` }).eq('line_user_id', u.line_user_id);
+    await done({ needs_attention: true, attention_at: now, attention_note: `อ่าน Google Sheets ไม่ได้ · ตรวจใบสมัครของ ${email} เอง` });
     u.status = 'applied';
     return ['ได้รับข้อมูลแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ในแชทนี้นะคะ'];
   }
-  const row = f.rows.find(r => r.email === email);
+  const ph = phoneDigits(u.phone || '');
+  const row = f.rows.find(r => r.email === email) || (ph ? f.rows.find(r => phoneDigits(r.phone) === ph) : undefined);
   if (!row) {
     // Second miss in a row: let it through for the team to check, so no one gets stuck.
-    const { data: last } = await db.from('line_messages').select('content').eq('line_user_id', u.line_user_id).eq('role', 'assistant').order('id', { ascending: false }).limit(1).maybeSingle();
-    if (!(last?.content || '').startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')) return [NOT_FOUND(email)];
-    await db.from('line_users').update({ status: 'applied', applied_at: now, status_changed_at: now, needs_attention: true, attention_at: now,
-      attention_note: `ไม่พบใบสมัครใน Google Form ด้วยอีเมล ${email} · ตรวจและผูกใบสมัครเองในหน้านี้` }).eq('line_user_id', u.line_user_id);
+    if (!(await lastBotText(db, u.line_user_id)).startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')) return [NOT_FOUND(email)];
+    await done({ needs_attention: true, attention_at: now, attention_note: `ไม่พบใบสมัครใน Google Form ด้วยอีเมล ${email}${ph ? ' หรือเบอร์ ' + ph : ''} · ตรวจและผูกใบสมัครเองในหน้านี้` });
     u.status = 'applied';
     return ['ทีม HOOSE จะตรวจใบสมัครของคุณให้ค่ะ 🙏 กรุณารอการยืนยันในแชทนี้นะคะ'];
   }
-  const { data: other } = await db.from('line_users').select('line_user_id').eq('email', email).neq('line_user_id', u.line_user_id).limit(1);
-  if (other?.length) {
-    await db.from('line_users').update({ needs_attention: true, attention_at: now, attention_note: `อีเมล ${email} ถูกใช้กับบัญชี LINE อื่นแล้ว` }).eq('line_user_id', u.line_user_id);
-    return ['อีเมลนี้ถูกใช้ยืนยันใบสมัครไปแล้วค่ะ ทีม HOOSE จะตรวจสอบและติดต่อกลับในแชทนี้นะคะ 🙏'];
+  const { data: other } = await db.from('line_users').select('line_user_id').eq('email', row.email).neq('line_user_id', u.line_user_id).limit(1);
+  if (other?.length && row.email) {
+    await db.from('line_users').update({ needs_attention: true, attention_at: now, attention_note: `ใบสมัครอีเมล ${row.email} ถูกผูกกับบัญชี LINE อื่นแล้ว` }).eq('line_user_id', u.line_user_id);
+    return ['ใบสมัครนี้ถูกยืนยันกับบัญชีอื่นไปแล้วค่ะ ทีม HOOSE จะตรวจสอบและติดต่อกลับในแชทนี้นะคะ 🙏'];
   }
-  await db.from('line_users').update({ ...rowPatch(row), status: 'applied', applied_at: now, status_changed_at: now }).eq('line_user_id', u.line_user_id);
+  // Keep what they typed in the chat; take only what's missing (portfolio, and any empty field) from the form.
+  const fill: Record<string, string> = {};
+  if (/^https?:\/\//.test(row.portfolio)) fill.portfolio_url = row.portfolio.slice(0, 500);
+  if (!u.full_name && row.name) fill.full_name = row.name.slice(0, 120);
+  if (!u.email && row.email) fill.email = row.email;
+  if (!u.phone && row.phone) fill.phone = row.phone.slice(0, 40);
+  await done(fill);
   u.status = 'applied';
-  return [`ได้รับใบสมัครของคุณ${row.name || ''}เรียบร้อยแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ในแชทนี้นะคะ`];
+  return [`ได้รับใบสมัครของคุณ${u.full_name || row.name || ''}เรียบร้อยแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ในแชทนี้นะคะ`];
 }
 
 const BEST_WORK_CREW = 'กรุณาส่งลิงก์ผลงานในกองถ่ายที่ดีที่สุดของคุณ (Google Drive, YouTube, Vimeo หรือ Portfolio) ค่ะ ' + FINISH_HINT;
@@ -239,12 +320,7 @@ async function intake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: string):
   const ready = (x: LineUser) => !!x.portfolio_url && (u.role === 'editor' || (!!x.full_name && !!x.position));
 
   // Editors apply in the Google Form (portfolio link included); "เสร็จสิ้น" picks it up from the sheet.
-  if (u.role === 'editor') {
-    if (EMAIL_RE.test(msg.trim())) return confirmEditorEmail(db, u, msg);
-    if (DONE_WORD.test(msg)) return [ASK_EMAIL];
-    if (URL_RE.test(msg)) return ['รับทราบค่ะ กรุณาใส่ลิงก์ผลงานในใบสมัคร (Google Form) เมื่อกดส่งฟอร์มแล้ว พิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ'];
-    return null;
-  }
+  if (u.role === 'editor') return null; // handled by editorIntake
 
   // "เสร็จสิ้น" (or เรียบร้อย): the applicant says they have sent everything.
   if (DONE_WORD.test(msg)) {

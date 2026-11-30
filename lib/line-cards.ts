@@ -110,7 +110,7 @@ export function staffLoginCard(linkToken: string): LineMessage {
 
 export function nextStepCard(role: string): LineMessage {
   if (role === 'editor') return card('สมัครนักตัดต่อ · กรอกใบสมัคร', 'สมัครนักตัดต่อ',
-    ['1. กดปุ่ม "กรอกใบสมัคร" ด้านล่าง กรอกให้ครบ (ใส่ลิงก์ผลงานในฟอร์ม) แล้วกดส่ง', '2. พิมพ์ "เสร็จสิ้น" ในแชทนี้ แล้วพิมพ์อีเมลที่ใช้กรอกฟอร์ม เพื่อยืนยันว่าเป็นใบสมัครของคุณ'],
+    ['1. กดปุ่ม "กรอกใบสมัคร" ด้านล่าง กรอกให้ครบ (ใส่ลิงก์ผลงานในฟอร์ม และใช้อีเมลเดียวกับที่ให้ไว้ในแชท) แล้วกดส่ง', '2. พิมพ์ "เสร็จสิ้น" ในแชทนี้ แล้วรอการยืนยันจากทีมค่ะ'],
     [{ label: 'กรอกใบสมัคร', uri: EDITOR_APPLY_FORM, primary: true }]);
   if (role === 'crew') return { type: 'text', text: 'กรุณาพิมพ์ชื่อ-นามสกุลของคุณค่ะ' };
   return card('PM / Producer · เปิดแอป HOOSE', 'PM / Producer',

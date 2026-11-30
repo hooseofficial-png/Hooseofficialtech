@@ -61,13 +61,20 @@ export const rowPatch = (r: FormRow) => ({
 export async function autoLink(db: SupabaseClient, rows?: FormRow[]): Promise<number> {
   const list = (rows || (await formRows(db)).rows).filter(r => r.email);
   if (!list.length) return 0;
-  const { data: people } = await db.from('line_users').select('line_user_id, email, portfolio_url').eq('role', 'editor').in('email', list.map(r => r.email));
+  const { data: people } = await db.from('line_users').select('line_user_id, email, portfolio_url, full_name, phone').eq('role', 'editor').in('email', list.map(r => r.email));
   let n = 0;
   for (const p of people || []) {
     if (p.portfolio_url) continue;
     const r = list.find(x => x.email === p.email);
     if (!r) continue;
-    await db.from('line_users').update(rowPatch(r)).eq('line_user_id', p.line_user_id); n++;
+    // Keep what the person typed in the chat; fill only what's missing.
+    const all = rowPatch(r) as Record<string, string>;
+    const fill: Record<string, string> = {};
+    if (all.portfolio_url) fill.portfolio_url = all.portfolio_url;
+    if (!p.full_name && all.full_name) fill.full_name = all.full_name;
+    if (!p.phone && all.phone) fill.phone = all.phone;
+    if (!Object.keys(fill).length) continue;
+    await db.from('line_users').update(fill).eq('line_user_id', p.line_user_id); n++;
   }
   return n;
 }
