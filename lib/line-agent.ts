@@ -186,7 +186,7 @@ const TOOLS = [
   }
 ];
 
-type Extras = { card: 'form' | 'status' | null };
+type Extras = { card: 'form' | 'status' | 'welcome' | null; fallback?: boolean };
 
 async function runTool(db: SupabaseClient, u: LineUser, name: string, input: Record<string, unknown>, extras: Extras) {
   if (name === 'show_card') {
@@ -280,9 +280,23 @@ function cleanHistory(rows: { role: string; content: string }[]): Msg[] {
   return out;
 }
 
-const SORRY = 'ขอเวลาน้องฮูสเช็กแป๊บนึงนะคะ ลองพิมพ์มาอีกครั้งได้เลยค่ะ 🙏';
-const SORRY_FORMAL = 'ขออภัยค่ะ กรุณาพิมพ์ข้อความอีกครั้ง';
-export const sorryFor = (u: { status: string; profile_id?: string | null }) => (isMember(u) ? SORRY : SORRY_FORMAL);
+/**
+ * When the assistant has no answer, never ask the person to type again: point to their next step instead
+ * (and the webhook flags the chat for the team).
+ */
+export function fallbackFor(u: LineUser): { text: string; card: 'welcome' | 'form' | null } {
+  if (isMember(u)) return { text: 'รับทราบค่ะ 🙏 เดี๋ยวทีม HOOSE ตอบกลับในแชทนี้นะคะ', card: null };
+  if (!u.role || u.status === 'new') return { text: 'ยินดีต้อนรับค่ะ 😊 ถ้าสนใจร่วมงานกับ HOOSE กดปุ่ม "สมัครนักตัดต่อ" ด้านล่างได้เลยค่ะ', card: 'welcome' };
+  if (u.role === 'editor' && u.status === 'applying') {
+    if (!u.full_name) return { text: 'กรุณาพิมพ์ชื่อ-นามสกุลจริงของคุณค่ะ', card: null };
+    if (!u.email) return { text: 'กรุณาพิมพ์อีเมลส่วนตัวของคุณค่ะ', card: null };
+    if (!u.phone) return { text: 'กรุณาพิมพ์เบอร์โทรศัพท์ที่ติดต่อได้ค่ะ', card: null };
+    return { text: 'กรอกใบสมัครจากปุ่มด้านล่าง เมื่อกดส่งฟอร์มแล้ว พิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: 'form' };
+  }
+  if (u.status === 'applied') return { text: 'ได้รับใบสมัครของคุณแล้วค่ะ ทีม HOOSE จะแจ้งผลในแชทนี้นะคะ', card: null };
+  return { text: 'รับทราบค่ะ ทีม HOOSE จะตอบกลับในแชทนี้นะคะ', card: null };
+}
+export const sorryFor = (u: LineUser) => fallbackFor(u).text;
 
 /** Recruiting voice guard: no emoji / decorative symbols, at most 2 sentences. */
 function formal(t: string): string {
@@ -295,7 +309,7 @@ function formal(t: string): string {
 }
 
 /** Answers one text message. Stores both turns as chat memory. Returns the reply and whether to attach the form card. */
-export async function answer(db: SupabaseClient, u: LineUser, userText: string): Promise<{ text: string; card: 'form' | 'status' | null }> {
+export async function answer(db: SupabaseClient, u: LineUser, userText: string): Promise<{ text: string; card: 'form' | 'status' | 'welcome' | null; fallback: boolean }> {
   const { data: past } = await db.from('line_messages').select('role, content')
     .eq('line_user_id', u.line_user_id).order('id', { ascending: false }).limit(HISTORY);
   const messages: Msg[] = [...cleanHistory((past || []).reverse()), { role: 'user', content: userText }];
@@ -324,16 +338,20 @@ export async function answer(db: SupabaseClient, u: LineUser, userText: string):
     for (const c of calls) results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(await runTool(db, u, c.name!, c.input || {}, extras)) });
     messages.push({ role: 'user', content: results });
   }
-  out = out || (extras.card ? (member ? 'ด้านล่างนี้เลยค่ะ 👇' : 'รายละเอียดอยู่ด้านล่างค่ะ') : sorryFor(u));
+  if (!out && !extras.card) {
+    const fb = fallbackFor(u);
+    out = fb.text; extras.card = fb.card;
+    extras.fallback = true;
+  }
+  out = out || (member ? 'ด้านล่างนี้เลยค่ะ 👇' : 'รายละเอียดอยู่ด้านล่างค่ะ');
   if (!member) out = formal(out);
   await db.from('line_messages').insert([
     { line_user_id: u.line_user_id, role: 'user', content: userText.slice(0, 4000) },
     { line_user_id: u.line_user_id, role: 'assistant', content: out.slice(0, 4000) }
   ]);
-  return { text: out, card: extras.card };
+  return { text: out, card: extras.card, fallback: !!extras.fallback };
 }
 
-export { SORRY };
 
 /** Short list of this editor's open ClickUp tasks for the member prompt ('' when not linked or on error). */
 async function editingContext(db: SupabaseClient, lineUserId: string): Promise<string> {

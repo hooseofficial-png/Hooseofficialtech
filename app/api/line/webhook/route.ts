@@ -4,7 +4,7 @@ import { getProfile, lineConfigured, reply, signLink, splitReply, startLoading, 
 import { ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, applyRoleCard, nextStepCard, resultCard, staffLoginCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
 import { claimProject } from '@/lib/editing-engine';
 import { formRows, rowPatch } from '@/lib/gform';
-import { answer, isMember, sorryFor, type LineUser } from '@/lib/line-agent';
+import { answer, fallbackFor, type LineUser } from '@/lib/line-agent';
 
 // HOOSE Official LINE OA webhook.
 // LINE Developers → Messaging API → Webhook URL: https://app.hooseofficial.site/api/line/webhook
@@ -98,7 +98,12 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
   }
 
   if (ev.type === 'message') {
-    if (ev.message?.type !== 'text') { await reply(ev.replyToken, [text(isMember(u) ? 'น้องฮูสอ่านได้เฉพาะข้อความนะคะ 😊 ส่งเป็นลิงก์หรือพิมพ์มาได้เลยค่ะ' : 'รับได้เฉพาะข้อความค่ะ กรุณาส่งผลงานเป็นลิงก์ (Google Drive, YouTube, Vimeo หรือ Portfolio)')]); return; }
+    // Pictures, stickers, files…: no reply (keeps the chat quiet); logged so the team sees it on the person's page.
+    if (ev.message?.type !== 'text') {
+      const kind: Record<string, string> = { image: 'รูปภาพ', video: 'วิดีโอ', audio: 'เสียง', file: 'ไฟล์', sticker: 'สติกเกอร์', location: 'ตำแหน่ง' };
+      await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: `[ส่ง${kind[ev.message?.type || ''] || 'ไฟล์'}]` });
+      return;
+    }
     const msg = (ev.message.text || '').trim();
     const quick = (m: LineMessage) => withQuickMenu(m, u);
     if (MENU.test(msg)) { await reply(ev.replyToken, [welcomeCard(u.display_name)]); return; }
@@ -167,7 +172,8 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     }
 
     await startLoading(userId, 30);
-    let ans: { text: string; card: string | null } = { text: sorryFor(u), card: null };
+    const fb = fallbackFor(u);
+    let ans: { text: string; card: string | null; fallback?: boolean } = { text: fb.text, card: fb.card, fallback: true };
     try { ans = await answer(db, u, msg); }
     catch (e) {
       // Logged for the team (Vercel logs + admin page); the user only sees a friendly line.
@@ -175,7 +181,11 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       console.error('line agent failed', why);
       await db.from('line_users').update({ needs_attention: true, attention_note: 'ผู้ช่วยตอบไม่ได้: ' + why.slice(0, 300), attention_at: new Date().toISOString() }).eq('line_user_id', userId);
     }
+    // No real answer: the person got their next step; the team sees the chat flagged on the admin page.
+    if (ans.fallback && !!u.role) await db.from('line_users').update({ needs_attention: true, attention_at: new Date().toISOString(),
+      attention_note: `น้องฮูสตอบไม่ได้: "${msg.slice(0, 120)}"` }).eq('line_user_id', userId);
     const msgs: LineMessage[] = splitReply(ans.text).map(t => text(t));
+    if (ans.card === 'welcome') msgs.push(welcomeCard(u.display_name));
     if (ans.card === 'form' && u.role === 'editor') msgs.push(nextStepCard('editor'));
     if (ans.card === 'status' && ['approved', 'active'].includes(u.status)) msgs.push(statusCard(u));
     msgs[msgs.length - 1] = quick(msgs[msgs.length - 1]);
