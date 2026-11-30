@@ -2,13 +2,33 @@ import { NextResponse } from 'next/server';
 import { sbAdmin, sbServer } from '@/lib/supabase/server';
 import { push, text, verifyLink } from '@/lib/line';
 import { ACCOUNT_DONE_TEXTS, withQuickMenu } from '@/lib/line-cards';
+import { members as clickupMembers } from '@/lib/clickup';
+
+type Team = { label: string; role: 'editor' | 'crew' | 'manager'; clickup?: number };
+
+/** Which HOOSE team this app account belongs to (read only). Null = not found in any team. */
+async function teamOf(db: ReturnType<typeof sbAdmin>, uid: string, email: string): Promise<Team | null> {
+  const { data: admin } = await db.from('hoose_admins').select('user_id').eq('user_id', uid).maybeSingle();
+  if (admin) return { label: 'แอดมิน HOOSE', role: 'manager' };
+  const { data: prof } = await db.from('profiles').select('position').eq('id', uid).maybeSingle();
+  if (prof?.position) return { label: `โปรดักชัน · ${prof.position}`, role: 'manager' };
+  if (email) {
+    try {
+      const m = (await clickupMembers()).find(x => x.email === email.toLowerCase());
+      if (m) return { label: 'ทีมตัดต่อ (ClickUp)', role: 'editor', clickup: m.id };
+    } catch (e) { console.error('clickup members', (e as Error).message); }
+  }
+  const { count } = await db.from('project_members').select('user_id', { count: 'exact', head: true }).eq('user_id', uid);
+  if (count) return { label: 'ทีมโปรดักชัน', role: 'crew' };
+  return null;
+}
 
 // Links the signed-in app account to the LINE person in the signed token (from the "สร้างบัญชีกองถ่าย" button),
 // marks them active and sends the welcome-to-the-crew messages on LINE.
 export const runtime = 'nodejs';
 
 export async function POST(req: Request) {
-  const { t } = await req.json().catch(() => ({})) as { t?: string };
+  const { t, staff } = await req.json().catch(() => ({})) as { t?: string; staff?: boolean };
   const lineUserId = verifyLink(t || '');
   if (!lineUserId) return NextResponse.json({ error: 'ลิงก์ไม่ถูกต้อง กดปุ่มจากแชท LINE อีกครั้งนะคะ' }, { status: 400 });
   const { data: { user } } = await sbServer().auth.getUser();
@@ -17,6 +37,7 @@ export async function POST(req: Request) {
   const db = sbAdmin();
   const { data: lu } = await db.from('line_users').select('status, role, profile_id, full_name, phone').eq('line_user_id', lineUserId).maybeSingle();
   if (!lu) return NextResponse.json({ error: 'ไม่พบข้อมูลจาก LINE' }, { status: 404 });
+  if (staff) return linkStaff(db, lineUserId, lu, user.id, user.email || '');
   if (!['approved', 'active'].includes(lu.status)) return NextResponse.json({ error: 'ยังไม่ถึงขั้นสร้างบัญชี ทำขั้นตอนในแชทให้ครบก่อนนะคะ' }, { status: 403 });
   // The signed link came from this person's own LINE chat, so the account they are signed in with now wins
   // (lets them switch to the right account if they first linked another one).
@@ -37,4 +58,34 @@ export async function POST(req: Request) {
     await db.from('line_messages').insert({ line_user_id: lineUserId, role: 'assistant', content: ACCOUNT_DONE_TEXTS.join('\n') });
   }
   return NextResponse.json({ ok: true, first, email: user.email });
+}
+
+/** "ทีมงาน HOOSE · เข้าสู่ระบบ": existing team members skip recruiting, once their team is confirmed. */
+async function linkStaff(db: ReturnType<typeof sbAdmin>, lineUserId: string,
+  lu: { status: string; role: string | null; profile_id: string | null; full_name: string },
+  uid: string, email: string) {
+  if (lu.status === 'blocked') return NextResponse.json({ error: 'บัญชี LINE นี้ถูกระงับ กรุณาติดต่อทีม HOOSE ค่ะ' }, { status: 403 });
+  const team = await teamOf(db, uid, email);
+  const now = new Date().toISOString();
+  if (!team) {
+    await db.from('line_users').update({ needs_attention: true, attention_at: now,
+      attention_note: `ขอเข้าสู่ระบบในฐานะทีมงาน (${email}) แต่ไม่พบสังกัด` }).eq('line_user_id', lineUserId);
+    return NextResponse.json({ error: `ไม่พบบัญชี ${email} ในทีมงาน HOOSE ค่ะ ทีมงานได้รับแจ้งแล้ว และจะตอบกลับในแชท LINE นะคะ หากคุณมาสมัครงาน กลับไปที่แชทแล้วพิมพ์ "สมัคร" ได้เลยค่ะ` }, { status: 403 });
+  }
+  const first = lu.profile_id !== uid || lu.status !== 'active';
+  await db.from('line_users').update({
+    profile_id: uid, status: 'active', role: team.role, position: team.label, email,
+    ...(team.clickup ? { clickup_user_id: team.clickup } : {}),
+    ...(lu.status !== 'active' ? { status_changed_at: now } : {})
+  }).eq('line_user_id', lineUserId);
+  if (first) {
+    const { data: prof } = await db.from('profiles').select('full_name').eq('id', uid).maybeSingle();
+    const name = prof?.full_name || lu.full_name || '';
+    const texts = [`ยินดีต้อนรับ${name ? 'คุณ' + name : ''} จาก${team.label} ค่ะ 🎉`, ACCOUNT_DONE_TEXTS[1]];
+    const msgs = texts.map(x => text(x));
+    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: team.role, status: 'active' });
+    try { await push(lineUserId, msgs); } catch (e) { console.error('link push', (e as Error).message); }
+    await db.from('line_messages').insert({ line_user_id: lineUserId, role: 'assistant', content: texts.join('\n') });
+  }
+  return NextResponse.json({ ok: true, first, email, team: team.label });
 }

@@ -6,20 +6,22 @@ import { sb } from '@/lib/supabase/client';
 // Not signed in → sign-up (then back here). Signed in → link this account to the LINE chat.
 export default function LinkLine() {
   const [state, setState] = useState<'working' | 'done' | 'error'>('working');
-  const [msg, setMsg] = useState(''); const [email, setEmail] = useState('');
+  const [msg, setMsg] = useState(''); const [email, setEmail] = useState(''); const [team, setTeam] = useState('');
   useEffect(() => {
-    const t = new URLSearchParams(window.location.search).get('t') || '';
+    const qs = new URLSearchParams(window.location.search);
+    const t = qs.get('t') || ''; const staff = qs.get('staff') === '1';
+    const back = encodeURIComponent('/line/link' + window.location.search);
     (async () => {
       const { data: { session } } = await sb().auth.getSession();
       if (!session) {
-        window.location.href = '/login?mode=signup&next=' + encodeURIComponent('/line/link?t=' + encodeURIComponent(t));
+        window.location.href = '/login?' + (staff ? '' : 'mode=signup&') + 'next=' + back;
         return;
       }
-      const r = await fetch('/api/line/link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t }) });
+      const r = await fetch('/api/line/link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t, staff }) });
       const j = await r.json().catch(() => ({}));
-      if (r.status === 401) { window.location.href = '/login?next=' + encodeURIComponent('/line/link?t=' + encodeURIComponent(t)); return; }
+      if (r.status === 401) { window.location.href = '/login?next=' + back; return; }
       if (!r.ok) { setMsg(j.error || 'เชื่อมบัญชีไม่สำเร็จ'); setState('error'); return; }
-      setEmail(j.email || ''); setState('done');
+      setEmail(j.email || ''); setTeam(j.team || ''); setState('done');
     })();
   }, []);
   return (
@@ -32,6 +34,7 @@ export default function LinkLine() {
         {state === 'working' && <span className="mut">กำลังเชื่อมบัญชีกับ LINE…</span>}
         {state === 'done' && <>
           <b style={{ fontSize: 16 }}>บัญชีของคุณพร้อมแล้ว 🎉</b>
+          {team && <span style={{ alignSelf: "flex-start", background: "#EEF0FF", color: "var(--blue)", borderRadius: 999, padding: "4px 12px", fontSize: 13, fontWeight: 600 }}>สังกัด: {team}</span>}
           <span className="mut">เชื่อม LINE กับบัญชี {email || 'HOOSE'} แล้ว ใช้ดูแดชบอร์ดงานและอัปเดตโดยรวมได้เลยค่ะ</span>
           <a className="btn" href="/">เข้าแอป HOOSE</a>
         </>}

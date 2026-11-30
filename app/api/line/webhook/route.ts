@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { getProfile, lineConfigured, reply, signLink, splitReply, startLoading, text, verifySignature, type LineMessage } from '@/lib/line';
-import { ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, nextStepCard, resultCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
+import { ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, applyRoleCard, nextStepCard, resultCard, staffLoginCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
 import { claimProject } from '@/lib/editing-engine';
 import { answer, isMember, sorryFor, type LineUser } from '@/lib/line-agent';
 
@@ -28,6 +28,7 @@ type LineEvent = {
 
 const MENU = /^(เมนู|menu|เริ่มใหม่|start)$/i;
 const USER_COLS = 'line_user_id, display_name, full_name, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at';
+const LOGIN = /^(เข้าสู่ระบบ|ล็อกอิน|login|sign ?in|ทีมงาน|ทีมงาน hoose)$/i;
 const APPLY = /^(สมัคร|ใบสมัคร|apply|liff|ฟอร์ม|ฟอร์มสมัคร)$/i;
 const STATUS = /^(สถานะ|สถานะของฉัน|สถานะงาน|status|เช็กสถานะ|เช็คสถานะ)$/i;
 const URL_RE = /https?:\/\/[^\s]+/i;
@@ -79,6 +80,13 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
 
   if (ev.type === 'postback') {
     const q = new URLSearchParams(ev.postback?.data || '');
+    // First question on the welcome card: HOOSE team member, or here to apply?
+    if (q.get('action') === 'who') {
+      const staff = q.get('v') === 'staff';
+      await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: staff ? 'ฉันเป็นทีมงาน HOOSE' : 'สมัครงาน' });
+      await reply(ev.replyToken, [staff ? staffLoginCard(signLink(userId)) : applyRoleCard()]);
+      return;
+    }
     if (q.get('action') === 'role' && ['editor', 'crew', 'manager'].includes(q.get('v') || '')) {
       const role = q.get('v')!;
       const status = ['new', 'applying'].includes(u.status) ? 'applying' : u.status;
@@ -97,7 +105,8 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     const msg = (ev.message.text || '').trim();
     const quick = (m: LineMessage) => withQuickMenu(m, u);
     if (MENU.test(msg)) { await reply(ev.replyToken, [welcomeCard(u.display_name)]); return; }
-    if (APPLY.test(msg)) { await reply(ev.replyToken, [u.role === 'crew' && ['new', 'applying'].includes(u.status) ? text(crewPrompt(u)) : u.role ? nextStepCard(u.role) : welcomeCard(u.display_name)]); return; }
+    if (LOGIN.test(msg)) { await reply(ev.replyToken, [staffLoginCard(signLink(userId))]); return; }
+    if (APPLY.test(msg)) { await reply(ev.replyToken, [u.role === 'crew' && ['new', 'applying'].includes(u.status) ? text(crewPrompt(u)) : u.role ? nextStepCard(u.role) : applyRoleCard()]); return; }
     if (STATUS.test(msg) && ['approved', 'active'].includes(u.status)) { await reply(ev.replyToken, [quick(statusCard(u))]); return; }
     // Typed "รับงานนี้": take the newest Open Call still open for this editor.
     if (/^รับงาน(นี้)?\s*(ค่ะ|ครับ|คะ|นะคะ)?[!！.]*$/.test(msg) && u.role === 'editor') {
