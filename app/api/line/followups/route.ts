@@ -35,9 +35,22 @@ function nextStep(u: U) {
   if (u.role === 'editor' && !u.full_name) return 'กรุณาพิมพ์ชื่อ-นามสกุลจริงของคุณในแชทนี้ค่ะ';
   if (u.role === 'editor' && !u.email) return 'กรุณาพิมพ์อีเมลส่วนตัวของคุณในแชทนี้ค่ะ';
   if (u.role === 'editor' && !u.phone) return 'กรุณาพิมพ์เบอร์โทรศัพท์ที่ติดต่อได้ในแชทนี้ค่ะ';
-  if (u.role === 'editor') return 'กรุณากดปุ่ม "กรอกใบสมัคร" ในการ์ดด้านบน เมื่อส่งฟอร์มแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ';
+  if (u.role === 'editor') return 'กดปุ่ม "ตอบแบบสอบถาม" ในการ์ดด้านบน (ไม่เกิน 5 นาที) ส่งแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ';
   if (!u.portfolio_url) return 'กรุณาส่งลิงก์ผลงานในแชทนี้ แล้วพิมพ์ "เสร็จสิ้น" ค่ะ';
   return 'หากส่งครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ค่ะ';
+}
+
+/** Friendly, human nudge for editor applicants: contact details first, then the questionnaire. */
+function editorNudge(u: U, name: string, lastBot = '', formSeen: boolean | null = null, later = false) {
+  const you = name ? `คุณ${name}` : 'คุณ';
+  const hi = later ? `สวัสดีค่ะ${you} 😊 ` : '';
+  if (!u.full_name) return `${hi}ตอนนี้ทีมยังไม่ได้ข้อมูลของ${you}เลยค่ะ ยังสนใจสมัครอยู่ไหมคะ ถ้าสนใจ พิมพ์ชื่อ-นามสกุลจริงมาได้เลยนะคะ`;
+  if (!u.email) return `${hi}เหลืออีกนิดเดียวค่ะ ขออีเมลส่วนตัวของ${you}หน่อยนะคะ พิมพ์มาในแชทนี้ได้เลยค่ะ`;
+  if (!u.phone) return `${hi}ใกล้ครบแล้วค่ะ ขอเบอร์โทรที่ติดต่อได้อีกข้อเดียวนะคะ`;
+  if (lastBot.startsWith('ขอบคุณค่ะ 🙏 กรุณาพิมพ์อีเมล') || lastBot.startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล'))
+    return 'ขอเช็กอีกนิดนะคะ พิมพ์อีเมลที่ใช้ตอบแบบสอบถามมาได้เลยค่ะ 😊';
+  if (formSeen === true) return `เห็นว่ามีแบบสอบถามส่งเข้ามาแล้วค่ะ ถ้าเป็นของ${you} พิมพ์ "เสร็จสิ้น" มาได้เลยนะคะ 😊`;
+  return `${hi}ทีมยังไม่ได้รับแบบสอบถามของ${you}เลยค่ะ ยังสนใจอยู่ไหมคะ ใช้เวลาไม่เกิน 5 นาทีเท่านั้น กดปุ่ม "ตอบแบบสอบถาม" ด้านบนได้เลย ส่งแล้วพิมพ์ "เสร็จสิ้น" นะคะ 😊`;
 }
 
 /** The re-ask sent 10 minutes after the bot's last request, or '' when nothing is waiting on them. */
@@ -45,13 +58,7 @@ function reAsk(u: U, name: string, lastBot = '', formSeen: boolean | null = null
   const who = name ? `คุณ${name} ` : '';
   if (['new', 'applying'].includes(u.status)) {
     if (!u.role) return '';
-    if (u.role === 'editor' && (!u.full_name || !u.email || !u.phone)) return nextStep(u);
-    if (u.role === 'editor') return lastBot.startsWith('ขอบคุณค่ะ 🙏 กรุณาพิมพ์อีเมล') || lastBot.startsWith('ยังไม่พบใบสมัครที่ใช้อีเมล')
-      ? 'กรุณาพิมพ์อีเมลที่คุณใช้กรอกใบสมัคร (Google Form) ในแชทนี้ค่ะ'
-      // Checked against the form responses: a new one arrived after they started → ask them to type เสร็จสิ้น.
-      : formSeen === true ? `ได้รับฟอร์มใบสมัครใหม่เข้ามาแล้วค่ะ ถ้า${who}ส่งฟอร์มเรียบร้อยแล้ว พิมพ์ "เสร็จสิ้น" ในแชทนี้ได้เลยค่ะ 😊`
-      : formSeen === false ? `ยังไม่ได้รับใบสมัครของ${who || 'คุณ'}ค่ะ กรุณากดปุ่ม "กรอกใบสมัคร" ในการ์ดด้านบน กรอกให้ครบแล้วกดส่ง จากนั้นพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`
-      : nextStep(u);
+    if (u.role === 'editor') return editorNudge(u, name, lastBot, formSeen);
     return u.portfolio_url ? `หาก${who}ส่งผลงานครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ` : nextStep(u);
   }
   if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดคุย" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
@@ -111,7 +118,8 @@ export async function POST(req: Request) {
     if (!keyName && ['new', 'applying'].includes(u.status)) for (const [d, label] of [[5, '5d'], [3, '3d'], [1, '1d']] as const) {
       if (age >= d * DAY && age < (d + 2) * DAY) {
         keyName = `${label}@${anchorId}`;
-        body = `ใบสมัคร HOOSE ของคุณ${name} ยังไม่ครบค่ะ\n${progress(u)}\n${nextStep(u)}`;
+        body = u.role === 'editor' ? editorNudge(u, name, '', null, true)
+          : `ใบสมัคร HOOSE ของคุณ${name} ยังไม่ครบค่ะ\n${progress(u)}\n${nextStep(u)}`;
         break;
       }
     }
