@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
-import { getSetting } from '@/lib/settings';
+import { getSetting, setSetting } from '@/lib/settings';
+import { mailConfigured, sendMail } from '@/lib/mail';
 import { push, text } from '@/lib/line';
-import { formRows, type FormRow } from '@/lib/gform';
+import { formRows, nameKey, type FormRow } from '@/lib/gform';
 
 // Called every minute by Supabase pg_cron (x-cron-key = app_settings.cron_key).
 // People who started applying but have not finished get a short nudge:
@@ -140,5 +141,66 @@ export async function POST(req: Request) {
       count++;
     } catch (e) { console.error('followup', u.line_user_id, (e as Error).message); }
   }
-  return NextResponse.json({ ok: true, sent: count });
+  // Every 5 minutes: questionnaires with no LINE chat yet get an e-mail at 15 min and 1 h 30 min.
+  let mailed = 0;
+  if (new Date(now).getUTCMinutes() % 5 === 0) {
+    try { mailed = await formOnlyEmails(db, now); } catch (e) { console.error('form emails', (e as Error).message); }
+  }
+  return NextResponse.json({ ok: true, sent: count, mailed });
+}
+
+const OA_ADD = 'https://line.me/R/ti/p/%40328flcle';
+const escHtml = (x: string) => x.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const dig = (x: string) => { const d = (x || '').replace(/\D/g, '').replace(/^66/, '0'); return /^0\d{8,9}$/.test(d) ? d : ''; };
+
+/**
+ * Google Form answered but no LINE chat matches it (email, phone or unique full name): the recruiting can't start.
+ * E-mail the applicant twice — 15 min and 1 h 30 min after they sent the form — asking them to add HOOSE on LINE and
+ * type "สมัครนักตัดต่อ". Each step is sent once per response (app_settings 'form_followups').
+ */
+async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Promise<number> {
+  if (!mailConfigured()) return 0;
+  const f = await formRows(db);
+  if (!f.ok) return 0;
+  const due = f.rows.map(r => {
+    const age = now - r.ts;
+    const stage = age >= 90 * MIN && age < DAY ? '90m' : age >= 15 * MIN && age < 90 * MIN ? '15m' : '';
+    return { r, stage };
+  }).filter(x => x.stage && x.r.ts >= NEW_NUDGES_FROM && /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(x.r.email));
+  if (!due.length) return 0;
+  const { data: people } = await db.from('line_users').select('email, phone, full_name').eq('role', 'editor');
+  const emails = new Set((people || []).map(p => (p.email || '').toLowerCase()).filter(Boolean));
+  const phones = new Set((people || []).map(p => dig(p.phone)).filter(Boolean));
+  const names = new Map<string, number>();
+  for (const p of people || []) { const k = nameKey(p.full_name); if (k.length >= 4) names.set(k, (names.get(k) || 0) + 1); }
+  const sent: Record<string, string[]> = JSON.parse((await getSetting(db, 'form_followups')) || '{}');
+  let n = 0;
+  for (const { r, stage } of due) {
+    const k = nameKey(r.name);
+    const matched = emails.has(r.email) || (dig(r.phone) && phones.has(dig(r.phone))) || (k.length >= 4 && names.get(k) === 1);
+    if (matched) continue;
+    const id = String(r.ts);
+    if ((sent[id] || []).includes(stage)) continue;
+    const name = r.name ? 'คุณ' + r.name : 'คุณ';
+    const first = stage === '15m';
+    const subject = first ? `HOOSE · อีกขั้นเดียว ใบสมัครนักตัดต่อของ${name}` : `HOOSE · ยังรอ${name}อยู่นะคะ (ใบสมัครนักตัดต่อ)`;
+    const lines = [
+      `สวัสดีค่ะ${name}`,
+      first ? 'ทีม HOOSE ได้รับแบบสอบถามนักตัดต่อของคุณแล้วค่ะ 🙏 เหลืออีกขั้นเดียว ใช้เวลาไม่ถึง 1 นาที เพื่อเริ่มการพิจารณา:'
+            : 'ใบสมัครของคุณยังไม่ได้เริ่มพิจารณา เพราะทีมยังไม่พบแชท LINE ของคุณค่ะ ทำขั้นตอนสั้น ๆ นี้ได้เลยนะคะ:',
+      `1. แอดไลน์ HOOSE: ${OA_ADD}`,
+      `2. กด "สมัครนักตัดต่อ" แล้วพิมพ์ ชื่อ-นามสกุล, อีเมล (${r.email}) และเบอร์โทร`,
+      '3. พิมพ์ "เสร็จสิ้น" น้องฮูสจะจับคู่ใบสมัครและยืนยันให้ในแชททันที',
+      'ทีมจะแจ้งผลและติดต่องานผ่าน LINE ค่ะ ขอบคุณค่ะ',
+      'ทีม HOOSE'
+    ];
+    const html = `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#0E0E1A">${lines.map((l, i) =>
+      i === 2 ? `<p>1. แอดไลน์ HOOSE: <a href="${OA_ADD}" style="color:#0D00FF;font-weight:bold">กดเพื่อเพิ่มเพื่อน @328flcle</a></p>` : `<p>${escHtml(l)}</p>`).join('')}</div>`;
+    try {
+      await sendMail(r.email, subject, html, lines.join('\n\n'));
+      sent[id] = [...(sent[id] || []), stage]; n++;
+    } catch (e) { console.error('form email', r.email, (e as Error).message); }
+  }
+  if (n) await setSetting(db, 'form_followups', JSON.stringify(sent));
+  return n;
 }
