@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sbAdmin, sbServer } from '@/lib/supabase/server';
 import { push, text, verifyLink } from '@/lib/line';
-import { ACCOUNT_DONE_TEXTS, withQuickMenu } from '@/lib/line-cards';
+import { ACCOUNT_DONE_TEXTS, projectStartCard, withQuickMenu } from '@/lib/line-cards';
 import { members as clickupMembers } from '@/lib/clickup';
 
 type Team = { label: string; role: 'editor' | 'crew' | 'manager'; clickup?: number };
@@ -64,16 +64,19 @@ export async function POST(req: Request) {
 
 /** "ทีมงาน HOOSE · เข้าสู่ระบบ": existing team members skip recruiting, once their team is confirmed. */
 async function linkStaff(db: ReturnType<typeof sbAdmin>, lineUserId: string,
-  lu: { status: string; role: string | null; profile_id: string | null; full_name: string },
+  lu: { status: string; role: string | null; profile_id: string | null; full_name: string; phone?: string | null },
   uid: string, email: string) {
   if (lu.status === 'blocked') return NextResponse.json({ error: 'บัญชี LINE นี้ถูกระงับ กรุณาติดต่อทีม HOOSE ค่ะ' }, { status: 403 });
-  const team = await teamOf(db, uid, email);
+  // No team yet = a new production user: link them anyway; their next step is a project (create or Party Code).
+  const team: Team = (await teamOf(db, uid, email)) || { label: 'ผู้ใช้ HOOSE', role: 'crew' };
+  const fresh = team.label === 'ผู้ใช้ HOOSE';
   const now = new Date().toISOString();
-  if (!team) {
-    await db.from('line_users').update({ needs_attention: true, attention_at: now,
-      attention_note: `ขอเข้าสู่ระบบในฐานะทีมงาน (${email}) แต่ไม่พบสังกัด` }).eq('line_user_id', lineUserId);
-    return NextResponse.json({ error: `ไม่พบบัญชี ${email} ในทีมงาน HOOSE ค่ะ ทีมงานได้รับแจ้งแล้ว และจะตอบกลับในแชท LINE นะคะ หากคุณมาสมัครงาน กลับไปที่แชทแล้วพิมพ์ "สมัคร" ได้เลยค่ะ` }, { status: 403 });
-  }
+  // Fill empty account fields from what they typed in LINE (never overwrite).
+  const { data: pf } = await db.from('profiles').select('full_name, phone').eq('id', uid).maybeSingle();
+  const fill: Record<string, string> = {};
+  if (pf && !pf.full_name && lu.full_name) fill.full_name = lu.full_name;
+  if (pf && !pf.phone && lu.phone) fill.phone = lu.phone;
+  if (Object.keys(fill).length) await db.from('profiles').update(fill).eq('id', uid);
   const first = lu.profile_id !== uid || lu.status !== 'active';
   await db.from('line_users').update({
     profile_id: uid, status: 'active', role: team.role, position: team.label, email,
@@ -83,9 +86,11 @@ async function linkStaff(db: ReturnType<typeof sbAdmin>, lineUserId: string,
   if (first) {
     const { data: prof } = await db.from('profiles').select('full_name').eq('id', uid).maybeSingle();
     const name = prof?.full_name || lu.full_name || '';
-    const texts = [`ยินดีต้อนรับ${name ? 'คุณ' + name : ''} จาก${team.label} ค่ะ 🎉`, ACCOUNT_DONE_TEXTS[1]];
+    const texts = fresh ? [`ยินดีต้อนรับ${name ? 'คุณ' + name : ''} สู่ HOOSE ค่ะ 🎉 บัญชีพร้อมแล้ว`]
+      : [`ยินดีต้อนรับ${name ? 'คุณ' + name : ''} จาก${team.label} ค่ะ 🎉`, ACCOUNT_DONE_TEXTS[1]];
     const msgs = texts.map(x => text(x));
     msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: team.role, status: 'active', profile_id: uid });
+    if (fresh) msgs.push(projectStartCard());
     try { await push(lineUserId, msgs); } catch (e) { console.error('link push', (e as Error).message); }
     await db.from('line_messages').insert({ line_user_id: lineUserId, role: 'assistant', content: texts.join('\n') });
   }

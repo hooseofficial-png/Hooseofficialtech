@@ -91,7 +91,7 @@ export function welcomeCard(name?: string): LineMessage {
     ['คุณคือใครคะ? เลือกด้านล่างได้เลยค่ะ 😊'],
     [
       { label: 'สมัครนักตัดต่อ', data: 'action=who&v=apply', display: 'สมัครนักตัดต่อ', primary: true },
-      { label: 'เข้าสู่ระบบ HOOSE', data: 'action=who&v=staff', display: 'เข้าสู่ระบบ HOOSE' }
+      { label: 'ทีมงานโปรดักชัน', data: 'action=who&v=staff', display: 'ทีมงานโปรดักชัน' }
     ]);
 }
 
@@ -107,9 +107,9 @@ export function applyRoleCard(): LineMessage {
 
 /** "ทีมงาน HOOSE" → sign in / sign up; the app checks which team the account belongs to. */
 export function staffLoginCard(linkToken: string): LineMessage {
-  return card('ทีมงาน HOOSE · เข้าสู่ระบบ', 'เข้าสู่ระบบทีมงาน HOOSE 🔑',
+  return card('ทีมงาน HOOSE · เข้าสู่ระบบ', 'เข้าสู่ระบบ / สร้างบัญชี HOOSE 🔑',
     ['กดปุ่มด้านล่างเพื่อเข้าสู่ระบบ หรือสร้างบัญชีถ้ายังไม่มีค่ะ',
-     'น้องฮูสจะเช็กว่าคุณอยู่ทีมไหน แล้วเป็นผู้ช่วยของคุณต่อได้เลยค่ะ 💙'],
+     'จากนั้นสร้างโปรเจกต์ใหม่ หรือเข้าร่วมโปรเจกต์ด้วย Party Code แล้วน้องฮูสจะเป็นผู้ช่วยประสานงานของคุณเลยค่ะ 💙'],
     [{ label: 'เข้าสู่ระบบ / สร้างบัญชี', uri: accountUrl(linkToken) + '&staff=1', primary: true }]);
 }
 
@@ -185,6 +185,33 @@ export function surveyDoneCard(): LineMessage {
 // ---------- results sent from the admin dashboard ----------
 
 /** Opens the app sign-up and links the new account to this LINE user (signed token from lib/line). */
+/** After linking a production account: next step is a project (create one, or join with a Party Code). */
+export function projectStartCard(): LineMessage {
+  return card('เริ่มโปรเจกต์ใน HOOSE', 'ขั้นต่อไป: เริ่มโปรเจกต์ 🎬',
+    ['สร้างโปรเจกต์ใหม่ หรือเข้าร่วมโปรเจกต์ของทีมด้วย Party Code ได้เลยค่ะ',
+     'เข้าโปรเจกต์แล้ว ถามน้องฮูสได้เลย เช่น "สรุปโปรเจกต์" "ตำแหน่งในกอง" "ขอ call sheet"'],
+    [{ label: 'สร้างโปรเจกต์ / ใส่ Party Code', uri: `${SITE}/welcome`, primary: true }]);
+}
+
+/** Project documents as buttons (signed links, 7 days). */
+export function filesCard(files: { name: string; url: string; category: string }[]): LineMessage {
+  const one = (f: { name: string; url: string; category: string }) => {
+    const pdf = /\.pdf($|\?)/i.test(f.name) || /\.pdf(\?|$)/i.test(f.url);
+    return { type: 'bubble', size: 'kilo',
+      header: { type: 'box', layout: 'vertical', paddingAll: '14px', backgroundColor: BLUE,
+        contents: [{ type: 'text', text: pdf ? 'PDF · เอกสารโปรเจกต์' : 'เอกสารโปรเจกต์', color: '#FFFFFF', weight: 'bold', size: 'xs' }] },
+      body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+        { type: 'text', text: '📎 ' + f.name, weight: 'bold', size: 'md', color: INK, wrap: true, maxLines: 3 },
+        ...(f.category ? [{ type: 'text', text: 'โฟลเดอร์: ' + f.category, size: 'xs', color: GREY, wrap: true }] : []),
+        { type: 'text', text: 'ลิงก์เปิดได้ 7 วัน', size: 'xxs', color: GREY }
+      ] },
+      footer: { type: 'box', layout: 'vertical', contents: [button({ label: 'เปิดไฟล์', uri: f.url, primary: true })] } };
+  };
+  const list = files.slice(0, 5);
+  return { type: 'flex', altText: 'เอกสารโปรเจกต์: ' + list.map(f => f.name).join(', ').slice(0, 300),
+    contents: list.length === 1 ? one(list[0]) : { type: 'carousel', contents: list.map(one) } } as LineMessage;
+}
+
 export const accountUrl = (token: string) => `${SITE}/line/link?t=${encodeURIComponent(token)}`;
 
 /** Meeting link sent when the portfolio is approved. */

@@ -43,6 +43,16 @@ function nextStep(u: U) {
   return 'หากส่งครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ค่ะ';
 }
 
+/** Production crew route: contact details, then sign in / sign up and start a project. */
+function crewNudge(u: U, name: string, later = false) {
+  const you = name ? `คุณ${name}` : 'คุณ';
+  const hi = later ? `สวัสดีค่ะ${you} 😊 ` : '';
+  if (!u.full_name) return `${hi}ขอชื่อ-นามสกุลของ${you}หน่อยนะคะ พิมพ์มาในแชทนี้ได้เลย จะได้เริ่มใช้งาน HOOSE กันค่ะ`;
+  if (!u.email) return `${hi}เหลืออีกนิดค่ะ ขออีเมลของ${you}หน่อยนะคะ (ใช้อีเมลเดียวกับตอนสร้างบัญชี HOOSE)`;
+  if (!u.phone) return `${hi}ขอเบอร์โทรที่ติดต่อได้อีกข้อเดียวนะคะ`;
+  return `${hi}อีกขั้นเดียวค่ะ กดปุ่ม "เข้าสู่ระบบ / สร้างบัญชี" ในการ์ดด้านบน แล้วสร้างโปรเจกต์ใหม่ หรือเข้าร่วมด้วย Party Code ได้เลยค่ะ 🎬`;
+}
+
 /** Friendly, human nudge for editor applicants: contact details first, then the questionnaire. */
 function editorNudge(u: U, name: string, lastBot = '', formSeen: boolean | null = null, later = false) {
   const you = name ? `คุณ${name}` : 'คุณ';
@@ -62,6 +72,7 @@ function reAsk(u: U, name: string, lastBot = '', formSeen: boolean | null = null
   if (['new', 'applying'].includes(u.status)) {
     if (!u.role) return '';
     if (u.role === 'editor') return editorNudge(u, name, lastBot, formSeen);
+    if (u.role === 'crew' && !u.profile_id) return crewNudge(u, name);
     return u.portfolio_url ? `หาก${who}ส่งผลงานครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ` : nextStep(u);
   }
   if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดคุย" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
@@ -125,6 +136,7 @@ export async function POST(req: Request) {
       if (age >= d * DAY && age < (d + 2) * DAY) {
         keyName = `${label}@${anchorId}`;
         body = u.role === 'editor' ? editorNudge(u, name, '', null, true)
+          : u.role === 'crew' && !u.profile_id ? crewNudge(u, name, true)
           : `ใบสมัคร HOOSE ของคุณ${name} ยังไม่ครบค่ะ\n${progress(u)}\n${nextStep(u)}`;
         break;
       }
