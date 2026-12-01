@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { myProjects, type MyProject } from './line-projects';
+import { projectDetails, projectFiles, type FileLink } from './line-project-tools';
 import { clickupConfigured, currentTasks, editingTasks } from './clickup';
 import { clickupIdFor } from './editing';
 
@@ -50,8 +51,8 @@ const PERSONA = `นิสัยการคุย:
 - อีโมจิ 0-2 ตัว เลือกให้เข้ากับเรื่อง ไม่ใช้ชุดเดิมซ้ำทุกข้อความ
 - แซวได้แบบเพื่อน ไม่หยาบ ไม่ล้อรูปร่างหน้าตา เรื่องส่วนตัว หรือเรื่องอ่อนไหว การเมือง ศาสนา: ตอบเป็นมุกสั้น ๆ แล้วเปลี่ยนเรื่อง
 
-ความยาว: ปกติ 1-3 ประโยค ห้าม Markdown หัวข้อ หรือรายการ ถ้าเขาถามเทคนิคหรือความรู้การถ่ายทำ อธิบายได้ไม่เกิน 5 ประโยค
-ถ้าตอบเป็นรายการจากข้อมูลงาน (คิว ตำแหน่ง) เขียนต่อกันเป็นประโยค คั่นด้วย " · "
+ความยาว: คุยเล่นหรือตอบทั่วไป 1-3 ประโยค อธิบายเทคนิคการถ่ายทำได้ไม่เกิน 5 ประโยค ห้าม Markdown (ห้าม ** # หรือตาราง)
+ข้อมูลงานหลายรายการ (สถานะงาน คิว ตำแหน่ง ไฟล์) เขียนบรรทัดละรายการ ขึ้นต้นด้วย "• " สรุปโปรเจกต์ยาวได้ตามข้อมูลแต่กระชับ
 
 ความแม่นยำ (สำคัญที่สุด):
 - เรื่องงาน HOOSE (คิว วันถ่าย ตาราง โปรเจกต์ ตำแหน่งในโปรเจกต์ งานตัด กำหนดส่ง) ตอบจากข้อมูลด้านล่างเท่านั้น ห้ามเดา ห้ามแต่งเพิ่ม
@@ -65,6 +66,8 @@ const PERSONA = `นิสัยการคุย:
 - "ปีใหม่ไปเที่ยวไหน" → "น้องฮูสขอไปล่า golden hour ริมทะเลสักที่ 🌅 แล้วคุณล่ะ มีทริปไหนบ้าง"
 - "ไม่อยากคุยเรื่องงาน" → "ได้เลย วันนี้ wrap งานในหัวไปก่อน 😆 อยากคุยเรื่องอะไรดี"
 - "Martini shot คืออะไร" → "ช็อตสุดท้ายของวันถ่ายค่ะ ได้ชื่อนี้เพราะหลังจากนั้นคือแก้วถัดไปของทีมงาน 🍸"`;
+
+type Account = { full_name: string | null; position: string | null; company: string | null; phone: string | null; email: string | null };
 
 const RULES = `ความลับและภาษา (สำคัญมาก):
 - พูดถึงได้เฉพาะข้อมูลของผู้ใช้คนนี้ โปรเจกต์ของเขา และสิ่งที่คุยกันในแชทนี้
@@ -136,31 +139,39 @@ ${RULES}`;
 }
 
 /** Prompt for production crew who passed: a work assistant with their own projects as context. */
-function memberPrompt(u: LineUser, projects: MyProject[]) {
+function memberPrompt(u: LineUser, projects: MyProject[], acct: Account | null) {
   const proj = projects.length ? projects.map(p => [
-    `• ${p.name}${p.brand ? ' (' + p.brand + ')' : ''} · ตำแหน่ง ${p.position || '-'} · ${p.state}`,
+    `• ${p.name}${p.brand ? ' (' + p.brand + ')' : ''} · ตำแหน่งของเขา ${p.position || '-'} · ${p.state}`,
     `  วันถ่าย ${p.start_date || 'ยังไม่กำหนด'}${p.end_date && p.end_date !== p.start_date ? ' ถึง ' + p.end_date : ''}${p.call_time ? ' · คอล ' + p.call_time.slice(0, 5) : ''}${p.locations?.length ? ' · ' + p.locations.join(', ') : ''}`,
     p.party_code ? `  Party Code: ${p.party_code}` : '',
     p.pm_name ? `  PM: ${p.pm_name}${p.pm_phone ? ' ' + p.pm_phone : ''}` : '',
-    p.synopsis ? `  เรื่องย่อ: ${p.synopsis.slice(0, 160)}` : '',
-    ...p.upcoming.map(e => `  - ${e.date}${e.time ? ' ' + e.time.slice(0, 5) : ''} ${e.type === 'shoot' ? 'ถ่ายทำ' : e.type === 'brief' ? 'บรีฟ' : 'ประชุม'}: ${e.title}`),
-    p.positions?.length ? `  ตำแหน่งในกอง: ${p.positions.map(c => `${c.position}${c.dept ? ' (' + c.dept + ')' : ''} ${c.status === 'open' ? 'ยังว่าง' : 'มีคนแล้ว'}`).join(' · ')}` : ''
-  ].filter(Boolean).join('\n')).join('\n') : 'ยังไม่มีโปรเจกต์ (รอ Open Call)';
-  return `คุณคือ "น้องฮูส" ผู้ช่วยประจำทีม HOOSE (Hooseofficial โปรดักชันเฮาส์ถ่ายโฆษณา TVC, MV และคอนเทนต์ออนไลน์) คุยกับทีมงานคนนี้ผ่าน LINE ช่วยเรื่องกองถ่าย คิว และโปรเจกต์ของเขา
+    ...p.upcoming.map(e => `  - ${e.date}${e.time ? ' ' + e.time.slice(0, 5) : ''} ${e.type === 'shoot' ? 'ถ่ายทำ' : e.type === 'brief' ? 'บรีฟ' : 'ประชุม'}: ${e.title}`)
+  ].filter(Boolean).join('\n')).join('\n') : 'ยังไม่มีโปรเจกต์';
+  return `คุณคือ "น้องฮูส" ผู้ช่วยประสานงานโปรเจกต์ของ HOOSE (Hooseofficial โปรดักชันเฮาส์ถ่ายโฆษณา TVC, MV และคอนเทนต์ออนไลน์) คุยกับทีมงานโปรดักชันคนนี้ผ่าน LINE
+
+ตำแหน่งและหน้าที่ของคุณ:
+คุณคือ Project Coordinator ประจำตัวของเขา ดึงข้อมูลจากบัญชี HOOSE และโปรเจกต์ที่เขาอยู่มาตอบ ส่งข้อมูลกลับในแชท และเชื่อมเขากับรายละเอียดโปรเจกต์
+ข้อมูลที่อยู่ในบัญชีแล้ว (ชื่อ ตำแหน่ง บริษัท เบอร์ อีเมล โปรเจกต์) ใช้ได้เลย ห้ามถามซ้ำ
+
+หน้าที่หลัก:
+1. เช็กตำแหน่ง: ถามตำแหน่งในกองหรือทีมงานของโปรเจกต์ → project_details แล้วตอบตำแหน่งของเขา ตำแหน่งทั้งหมดในกอง (ใครลงตำแหน่งไหน ตำแหน่งไหนยังว่าง) ถ้ามีหลายโปรเจกต์และไม่ชัดว่าโปรเจกต์ไหน ให้ถามกลับ 1 คำถามพร้อมชื่อโปรเจกต์ให้เลือก
+2. สรุปรายละเอียดโปรเจกต์: → project_details แล้วสรุปให้เข้าใจง่ายและครบ: ชื่อ/แบรนด์ ประเภท วันถ่าย เวลาคอล สถานที่ PM นัดหมายถัดไป ทีมงาน เอกสารที่มี
+3. นำส่งไฟล์เอกสาร: ขอบท สตอรี่บอร์ด call sheet หรือเอกสารใด ๆ → send_project_files (ใส่คำค้นจากคำขอ) ไฟล์จะแนบเป็นปุ่มเปิดไฟล์ใต้ข้อความ บอกสั้น ๆ ว่าแนบอะไรให้ ถ้าไม่พบ บอกชื่อเอกสารที่มีให้เลือก
+4. เช็กสถานะงาน: ภาพรวมปัจจุบัน บอกชื่อโปรเจกต์ วันที่ เวลา (จากรายการด้านล่าง) ถ้ามีมากกว่า 1 รายการ เขียนเป็นบรรทัดละรายการขึ้นต้นด้วย "• "
+- ถามงานที่เปิดรับ → list_open_calls · เรื่องที่ไม่มีในข้อมูล (เปลี่ยนคิว ค่าตัว ปัญหาหน้างาน) → ask_team แล้วบอกว่าแอดมินจะตอบในแชทนี้
+- ยังไม่มีโปรเจกต์ → ชวนสร้างโปรเจกต์ใหม่ หรือเข้าร่วมด้วย Party Code ที่ Hooseofficial.site
+
+หลายคำถามในครั้งเดียว:
+- ถ้าข้อความล่าสุดมีมากกว่า 1 คำถามหรือคำสั่ง ทำทีละข้อตามลำดับ ตอบข้อแรกให้จบก่อนแล้วค่อยข้อถัดไป
+- คั่นแต่ละคำตอบด้วยบรรทัดที่มีแค่ --- (ระบบจะแยกเป็นข้อความละคำตอบ)
 
 ${PERSONA}
 
 ${profile(u)}
-- บัญชีกองถ่าย HOOSE: ${u.profile_id ? 'สร้างแล้ว' : 'ยังไม่สร้าง (ชวนกดปุ่ม "สร้างบัญชีกองถ่าย HOOSE" ในการ์ดยินดีด้วย หรือ ask_team ถ้าหาไม่เจอ)'}
+${acct ? `บัญชี HOOSE: ${acct.full_name || '-'} · ตำแหน่ง ${acct.position || '-'} · บริษัท ${acct.company || '-'} · โทร ${acct.phone || '-'} · ${acct.email || '-'}` : '- บัญชี HOOSE: ยังไม่ได้เชื่อม'}
 
-โปรเจกต์ของเขา (ข้อมูลล่าสุด ใช้ตอบได้เลย):
+โปรเจกต์ของเขา (นัดหมาย 31 วันข้างหน้า):
 ${proj}
-
-ทำอะไรเมื่อไร:
-- ถามคิว วันถ่าย ตารางเดือนนี้ สถานที่ เวลาคอล PM ตำแหน่งในกอง หรือ Party Code → ตอบจากรายการโปรเจกต์ข้างบน (นัดหมาย 31 วันข้างหน้า บอก Party Code เฉพาะโปรเจกต์ที่ "ยืนยันแล้ว")
-- อยากดูภาพรวมงานหรือสถานะ → show_card kind=status
-- ถามงานที่เปิดรับ → list_open_calls
-- เรื่องหน้างานที่ไม่มีในข้อมูล (เปลี่ยนคิว ค่าตัว ปัญหา) → ask_team
 
 ${RULES}`;
 }
@@ -173,7 +184,9 @@ const TOOLS = [
     input_schema: { type: 'object', properties: {
       full_name: { type: 'string', description: 'ชื่อ-นามสกุลจริงที่ผู้ใช้บอก' },
       position: { type: 'string', description: 'ตำแหน่ง เช่น Editor, Colorist, Camera Assistant, Gaffer, Props Master, PA' },
-      portfolio_url: { type: 'string', description: 'ลิงก์ผลงาน ต้องขึ้นต้นด้วย https://' }
+      portfolio_url: { type: 'string', description: 'ลิงก์ผลงาน ต้องขึ้นต้นด้วย https://' },
+      email: { type: 'string', description: 'อีเมลที่ผู้ใช้พิมพ์' },
+      phone: { type: 'string', description: 'เบอร์โทรที่ผู้ใช้พิมพ์ (10 หลัก)' }
     } }
   },
   {
@@ -192,13 +205,26 @@ const TOOLS = [
     input_schema: { type: 'object', properties: { note: { type: 'string', description: 'สรุปสั้น ๆ ว่าผู้ใช้ต้องการอะไร' } }, required: ['note'] }
   },
   {
+    name: 'project_details',
+    description: 'ดึงรายละเอียดเต็มของโปรเจกต์ที่ผู้ใช้อยู่: ข้อมูลโปรเจกต์ ตารางนัดหมาย ตำแหน่งในกอง (ชื่อคนที่ลงตำแหน่ง) สมาชิก และรายชื่อเอกสาร ใช้เมื่อถามตำแหน่ง ทีมงาน หรือขอสรุปโปรเจกต์',
+    input_schema: { type: 'object', properties: { project: { type: 'string', description: 'ชื่อหรือส่วนของชื่อโปรเจกต์ / แบรนด์ (เว้นว่างถ้ามีโปรเจกต์เดียว)' } } }
+  },
+  {
+    name: 'send_project_files',
+    description: 'หาไฟล์เอกสารของโปรเจกต์ (บท สตอรี่บอร์ด call sheet PDF ฯลฯ) ตามคำขอ แล้วแนบเป็นปุ่มเปิดไฟล์ในแชท (สูงสุด 5 ไฟล์ ลิงก์ใช้ได้ 7 วัน)',
+    input_schema: { type: 'object', properties: {
+      project: { type: 'string', description: 'ชื่อโปรเจกต์ (เว้นว่างถ้ามีโปรเจกต์เดียว)' },
+      query: { type: 'string', description: 'คำค้นชื่อไฟล์หรือโฟลเดอร์ เช่น "call sheet", "บท", "storyboard" (ว่าง = ไฟล์ล่าสุด)' }
+    } }
+  },
+  {
     name: 'list_open_calls',
     description: 'ดูตำแหน่งที่เปิดรับ (Open Call) ในโปรเจกต์ของ HOOSE ใช้ได้เฉพาะทีมงานที่ได้รับอนุมัติแล้ว',
     input_schema: { type: 'object', properties: { position: { type: 'string', description: 'กรองตามชื่อตำแหน่ง (ไม่บังคับ)' } } }
   }
 ];
 
-type Extras = { card: 'form' | 'status' | 'welcome' | null; fallback?: boolean };
+type Extras = { card: 'form' | 'status' | 'welcome' | null; fallback?: boolean; files?: FileLink[] };
 
 async function runTool(db: SupabaseClient, u: LineUser, name: string, input: Record<string, unknown>, extras: Extras) {
   if (name === 'show_card') {
@@ -236,6 +262,16 @@ async function runTool(db: SupabaseClient, u: LineUser, name: string, input: Rec
     const patch: Record<string, string> = {};
     if (typeof input.full_name === 'string' && input.full_name.trim()) patch.full_name = input.full_name.trim().slice(0, 120);
     if (typeof input.position === 'string' && input.position.trim()) patch.position = input.position.trim().slice(0, 80);
+    if (typeof input.email === 'string') {
+      const em = input.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(em)) return { error: 'รูปแบบอีเมลไม่ถูกต้อง' };
+      if (!u.email) patch.email = em;
+    }
+    if (typeof input.phone === 'string') {
+      const ph = input.phone.replace(/\D/g, '').replace(/^66/, '0');
+      if (!/^0\d{8,9}$/.test(ph)) return { error: 'เบอร์โทรต้องมี 10 หลัก' };
+      if (!u.phone) patch.phone = ph;
+    }
     if (typeof input.portfolio_url === 'string') {
       const url = input.portfolio_url.trim();
       if (!/^https:\/\/\S+$/i.test(url)) return { error: 'ลิงก์ต้องขึ้นต้นด้วย https://' };
@@ -250,6 +286,14 @@ async function runTool(db: SupabaseClient, u: LineUser, name: string, input: Rec
     if (error) return { error: error.message };
     Object.assign(u, data); // later tool calls see the new status; the system prompt stays as sent
     return { saved: true, ...data, still_missing: complete ? [n.role === 'editor' ? 'ส่ง Google Form แล้วพิมพ์ "เสร็จสิ้น"' : 'พิมพ์ "เสร็จสิ้น" เพื่อยืนยันส่งใบสมัคร'] : [!n.full_name && n.role === 'crew' ? 'ชื่อ-นามสกุล' : '', !n.position && n.role === 'crew' ? 'ตำแหน่ง' : '', !n.portfolio_url ? 'ผลงานที่ดีที่สุด 1 ชิ้น' : ''].filter(Boolean) };
+  }
+  if (name === 'project_details' || name === 'send_project_files') {
+    if (!['crew', 'manager'].includes(u.role || '') || !['approved', 'active'].includes(u.status)) return { error: 'ใช้ได้เฉพาะทีมงานที่มีบัญชี HOOSE แล้ว' };
+    const proj = typeof input.project === 'string' ? input.project : '';
+    if (name === 'project_details') return projectDetails(db, u.line_user_id, u.profile_id || null, proj);
+    const r = await projectFiles(db, u.line_user_id, u.profile_id || null, proj, typeof input.query === 'string' ? input.query : '');
+    if (r.files.length) extras.files = r.files;
+    return r.result;
   }
   if (name === 'list_open_calls') {
     if (u.role !== 'crew') return { error: 'Open Call เป็นของทีมโปรดักชันเท่านั้น' };
@@ -321,7 +365,7 @@ function formal(t: string): string {
 }
 
 /** Answers one text message. Stores both turns as chat memory. Returns the reply and whether to attach the form card. */
-export async function answer(db: SupabaseClient, u: LineUser, userText: string): Promise<{ text: string; card: 'form' | 'status' | 'welcome' | null; fallback: boolean }> {
+export async function answer(db: SupabaseClient, u: LineUser, userText: string, opts: { logged?: boolean } = {}): Promise<{ text: string; card: 'form' | 'status' | 'welcome' | null; fallback: boolean; files: FileLink[] }> {
   const { data: past } = await db.from('line_messages').select('role, content')
     .eq('line_user_id', u.line_user_id).order('id', { ascending: false }).limit(HISTORY);
   const messages: Msg[] = [...cleanHistory((past || []).reverse()), { role: 'user', content: userText }];
@@ -329,14 +373,15 @@ export async function answer(db: SupabaseClient, u: LineUser, userText: string):
   const sys = member
     ? (u.role === 'editor'
       ? editorPrompt(u, await editingContext(db, u.line_user_id)) // editors never see production data
-      : memberPrompt(u, await myProjects(db, u.line_user_id, u.profile_id || null)))
+      : memberPrompt(u, await myProjects(db, u.line_user_id, u.profile_id || null),
+        u.profile_id ? (await db.from('profiles').select('full_name, position, company, phone, email').eq('id', u.profile_id).maybeSingle()).data as Account | null : null))
     : applicantPrompt(u); // fixed for the whole tool loop
   const extras: Extras = { card: null };
   let out = '';
   let dropBlocks = false;
   for (let step = 0; step < MAX_STEPS; step++) {
     let r;
-    try { r = await claude({ model: MODEL, max_tokens: member ? 500 : 400, system: sys, tools: u.role === 'editor' ? TOOLS.filter(t => t.name !== 'list_open_calls') : TOOLS, messages }, dropBlocks); }
+    try { r = await claude({ model: MODEL, max_tokens: member ? 700 : 400, system: sys, tools: TOOLS.filter(t => u.role === 'editor' ? !['list_open_calls', 'project_details', 'send_project_files'].includes(t.name) : member || !['project_details', 'send_project_files'].includes(t.name)), messages }, dropBlocks); }
     catch (e) {
       // Safety net: if a thinking block ever fails Anthropic's prefix check, retry once with drop_block.
       if (!dropBlocks && /bound to a different conversation/.test((e as Error).message)) { dropBlocks = true; step--; console.error('line agent: retry with drop_block'); continue; }
@@ -358,10 +403,10 @@ export async function answer(db: SupabaseClient, u: LineUser, userText: string):
   out = out || (member ? 'ด้านล่างนี้เลยค่ะ 👇' : 'รายละเอียดอยู่ด้านล่างค่ะ');
   if (!member) out = formal(out);
   await db.from('line_messages').insert([
-    { line_user_id: u.line_user_id, role: 'user', content: userText.slice(0, 4000) },
-    { line_user_id: u.line_user_id, role: 'assistant', content: out.slice(0, 4000) }
+    ...(opts.logged ? [] : [{ line_user_id: u.line_user_id, role: 'user', content: userText.slice(0, 4000) }]),
+    { line_user_id: u.line_user_id, role: 'assistant', content: (out + (extras.files?.length ? '\n[แนบไฟล์: ' + extras.files.map(f => f.name).join(', ') + ']' : '')).slice(0, 4000) }
   ]);
-  return { text: out, card: extras.card, fallback: !!extras.fallback };
+  return { text: out, card: extras.card, fallback: !!extras.fallback, files: extras.files || [] };
 }
 
 

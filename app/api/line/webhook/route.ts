@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { getProfile, lineConfigured, reply, signLink, splitReply, startLoading, text, verifySignature, type LineMessage } from '@/lib/line';
-import { ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, applyRoleCard, nextStepCard, resultCard, staffLoginCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
+import { ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, applyRoleCard, filesCard, nextStepCard, resultCard, staffLoginCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
 import { claimProject } from '@/lib/editing-engine';
 import { formRows, rowPatch, findFormRow } from '@/lib/gform';
-import { answer, fallbackFor, type LineUser } from '@/lib/line-agent';
+import { answer, fallbackFor, isMember, type LineUser } from '@/lib/line-agent';
 
 // HOOSE Official LINE OA webhook.
 // LINE Developers → Messaging API → Webhook URL: https://app.hooseofficial.site/api/line/webhook
@@ -97,7 +97,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     if (q.get('action') === 'who') {
       const staff = q.get('v') === 'staff';
       await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: staff ? 'เข้าสู่ระบบ HOOSE' : 'สมัครนักตัดต่อ' });
-      if (staff) { await reply(ev.replyToken, [staffLoginCard(signLink(userId))]); return; }
+      if (staff) { await staffStart(db, u, ev.replyToken); return; }
       await pickRole(db, u, 'editor', ev.replyToken);
       return;
     }
@@ -175,6 +175,14 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       }
     }
 
+    // Production crew / general route: name, email, phone first, then sign up and start a project.
+    const st = await staffIntake(db, u, msg);
+    if (st) {
+      await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) }, { line_user_id: userId, role: 'assistant', content: st.log }]);
+      await reply(ev.replyToken, st.msgs);
+      return;
+    }
+
     // Application intake: fixed steps, no AI needed.
     const out = await intake(db, u, msg);
     if (out) {
@@ -184,9 +192,22 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     }
 
     await startLoading(userId, 40); // AI answers take longer: extend the animation
+    // Two messages in a row (e.g. two questions): the newest one answers all unanswered messages, in order.
+    // Not for editor applicants (recruiting chat stays exactly as it is).
+    let input = msg; let logged = false;
+    if (u.role !== 'editor' || isMember(u)) {
+      const { data: mine } = await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) }).select('id').single();
+      logged = true;
+      await new Promise(r => setTimeout(r, 1500));
+      const { data: recent } = await db.from('line_messages').select('id, role, content').eq('line_user_id', userId).order('id', { ascending: false }).limit(6);
+      if (mine && (recent || []).some(m => m.role === 'user' && m.id > mine.id)) return; // a newer message will answer this one too
+      const pending: string[] = [];
+      for (const m of recent || []) { if (m.role !== 'user') break; pending.unshift(m.content); }
+      if (pending.length > 1) input = pending.map((t, i) => `${i + 1}) ${t}`).join('\n');
+    }
     const fb = fallbackFor(u);
-    let ans: { text: string; card: string | null; fallback?: boolean } = { text: fb.text, card: fb.card, fallback: true };
-    try { ans = await answer(db, u, msg); }
+    let ans: { text: string; card: string | null; fallback?: boolean; files?: { name: string; url: string; category: string }[] } = { text: fb.text, card: fb.card, fallback: true };
+    try { ans = await answer(db, u, input, { logged }); }
     catch (e) {
       // Logged for the team (Vercel logs + admin page); the user only sees a friendly line.
       const why = (e as Error).message;
@@ -196,8 +217,12 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     // No real answer: the person got their next step; the team sees the chat flagged on the admin page.
     if (ans.fallback && !!u.role) await db.from('line_users').update({ needs_attention: true, attention_at: new Date().toISOString(),
       attention_note: `มีปัญหา · น้องฮูสตอบไม่ได้: "${msg.slice(0, 120)}"` }).eq('line_user_id', userId);
-    let msgs: LineMessage[] = splitReply(ans.text).map(t => text(t));
+    // One bubble per answer when the assistant answered several questions (separated by a "---" line).
+    const parts = ans.text.split(/\n\s*-{3,}\s*\n/).map(x => x.trim()).filter(Boolean);
+    let msgs: LineMessage[] = (parts.length > 1 ? parts : splitReply(ans.text)).map(t => text(t));
     msgs = await noRepeat(db, u, msg, msgs, 1); // the answer itself is already logged
+    if (ans.files?.length) msgs.push(filesCard(ans.files));
+    msgs = msgs.slice(-5);
     if (!msgs.length) return;
     if (ans.card === 'welcome') msgs.push(welcomeCard(u.display_name));
     if (ans.card === 'form' && u.role === 'editor' && !(await lastBotTextBefore(db, userId)).includes('แบบสอบถาม')) msgs.push(nextStepCard('editor'));
@@ -222,6 +247,48 @@ async function pickRole(db: ReturnType<typeof sbAdmin>, u: LineUser, role: strin
     return;
   }
   await reply(replyToken, [role === 'crew' && fresh ? text(crewPrompt(nu)) : nextStepCard(role)]);
+}
+
+// ---------- Production crew / general: name → email → phone in chat, then account + project ----------
+const STAFF_INTRO = 'ก่อนเข้าสู่ระบบ ขอข้อมูลติดต่อ 3 ข้อสั้นๆ นะคะ 😊';
+const STAFF_READY = 'ขอบคุณค่ะ 🙏 ข้อมูลครบแล้ว ขั้นต่อไป กดปุ่มด้านล่างเพื่อสร้างบัญชีหรือเข้าสู่ระบบ HOOSE แล้วสร้างโปรเจกต์ใหม่ หรือเข้าร่วมด้วย Party Code ได้เลยค่ะ';
+const staffRoute = (u: LineUser) => u.role === 'crew' && !u.profile_id && ['new', 'applying'].includes(u.status);
+
+/** "เข้าสู่ระบบ HOOSE": contact details first (if missing), then the sign-in / sign-up card. */
+async function staffStart(db: ReturnType<typeof sbAdmin>, u: LineUser, replyToken: string) {
+  if (u.profile_id && ['approved', 'active'].includes(u.status)) {
+    const t = 'เชื่อมบัญชี HOOSE ไว้แล้วค่ะ 💙 ถามน้องฮูสได้เลย เช่น "สรุปโปรเจกต์" "ตำแหน่งในกอง" "ขอ call sheet" "เช็กสถานะงาน"';
+    await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: t });
+    await reply(replyToken, [text(t)]); return;
+  }
+  // Editor applicants keep their recruiting flow; only the sign-in card.
+  if (u.role === 'editor') { await reply(replyToken, [staffLoginCard(signLink(u.line_user_id))]); return; }
+  const fresh = u.status === 'new';
+  await db.from('line_users').update({ role: 'crew', ...(fresh ? { status: 'applying', status_changed_at: new Date().toISOString() } : {}) }).eq('line_user_id', u.line_user_id);
+  const nu = { ...u, role: 'crew', status: fresh ? 'applying' : u.status } as LineUser;
+  const q = editorNext(nu);
+  const out: LineMessage[] = q ? [text(STAFF_INTRO), text(q)] : [text(STAFF_READY), staffLoginCard(signLink(u.line_user_id))];
+  await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: q ? STAFF_INTRO + '\n' + q : STAFF_READY + '\n[การ์ดเข้าสู่ระบบ]' });
+  await reply(replyToken, out);
+}
+
+/** Production crew route: read name / email / phone from any message; when complete, the sign-in card. */
+async function staffIntake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: string): Promise<{ msgs: LineMessage[]; log: string } | null> {
+  if (!staffRoute(u) || !editorNext(u)) return null;
+  const last = await lastBotText(db, u.line_user_id);
+  const got = contactBits(msg, u);
+  if (got.email) {
+    const { data: other } = await db.from('line_users').select('line_user_id').eq('email', got.email).neq('line_user_id', u.line_user_id).limit(1);
+    if (other?.length) { const t = 'อีเมลนี้ถูกใช้กับบัญชี LINE อื่นแล้วค่ะ กรุณาพิมพ์อีเมลอื่น หรือติดต่อทีม HOOSE ค่ะ'; return { msgs: [text(t)], log: t }; }
+  }
+  if (Object.keys(got).length) {
+    await db.from('line_users').update(got).eq('line_user_id', u.line_user_id);
+    Object.assign(u, got);
+  } else if (QUESTION.test(msg)) return null; // a question: the assistant answers it
+  const q = editorNext(u);
+  if (!q) return { msgs: [text(STAFF_READY), staffLoginCard(signLink(u.line_user_id))], log: STAFF_READY + '\n[การ์ดเข้าสู่ระบบ]' };
+  const t = !Object.keys(got).length && (q === last || last.endsWith(q)) ? (ASK_AGAIN[q] || q) : q;
+  return { msgs: [text(t)], log: t };
 }
 
 // ---------- Editor applicants: name → email → phone in chat, then the Google Form ----------
@@ -420,6 +487,7 @@ async function intake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: string):
 
   // Editors apply in the Google Form (portfolio link included); "เสร็จสิ้น" picks it up from the sheet.
   if (u.role === 'editor') return null; // handled by editorIntake
+  if (u.role === 'crew') return null; // production crew: staffIntake (contact details, then account + project)
 
   // "เสร็จสิ้น" (or เรียบร้อย): the applicant says they have sent everything.
   if (DONE_WORD.test(msg)) {

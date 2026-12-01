@@ -107,9 +107,9 @@ export function applyRoleCard(): LineMessage {
 
 /** "ทีมงาน HOOSE" → sign in / sign up; the app checks which team the account belongs to. */
 export function staffLoginCard(linkToken: string): LineMessage {
-  return card('ทีมงาน HOOSE · เข้าสู่ระบบ', 'เข้าสู่ระบบทีมงาน HOOSE 🔑',
+  return card('ทีมงาน HOOSE · เข้าสู่ระบบ', 'เข้าสู่ระบบ / สร้างบัญชี HOOSE 🔑',
     ['กดปุ่มด้านล่างเพื่อเข้าสู่ระบบ หรือสร้างบัญชีถ้ายังไม่มีค่ะ',
-     'น้องฮูสจะเช็กว่าคุณอยู่ทีมไหน แล้วเป็นผู้ช่วยของคุณต่อได้เลยค่ะ 💙'],
+     'จากนั้นสร้างโปรเจกต์ใหม่ หรือเข้าร่วมโปรเจกต์ด้วย Party Code แล้วน้องฮูสจะเป็นผู้ช่วยประสานงานของคุณเลยค่ะ 💙'],
     [{ label: 'เข้าสู่ระบบ / สร้างบัญชี', uri: accountUrl(linkToken) + '&staff=1', primary: true }]);
 }
 
@@ -185,6 +185,21 @@ export function surveyDoneCard(): LineMessage {
 // ---------- results sent from the admin dashboard ----------
 
 /** Opens the app sign-up and links the new account to this LINE user (signed token from lib/line). */
+/** After linking a production account: next step is a project (create one, or join with a Party Code). */
+export function projectStartCard(): LineMessage {
+  return card('เริ่มโปรเจกต์ใน HOOSE', 'ขั้นต่อไป: เริ่มโปรเจกต์ 🎬',
+    ['สร้างโปรเจกต์ใหม่ หรือเข้าร่วมโปรเจกต์ของทีมด้วย Party Code ได้เลยค่ะ',
+     'เข้าโปรเจกต์แล้ว ถามน้องฮูสได้เลย เช่น "สรุปโปรเจกต์" "ตำแหน่งในกอง" "ขอ call sheet"'],
+    [{ label: 'สร้างโปรเจกต์ / ใส่ Party Code', uri: `${SITE}/welcome`, primary: true }]);
+}
+
+/** Project documents as buttons (signed links, 7 days). */
+export function filesCard(files: { name: string; url: string; category: string }[]): LineMessage {
+  return card('เอกสารโปรเจกต์', 'เอกสารโปรเจกต์ 📎',
+    [files.map(f => '• ' + f.name + (f.category ? ` (${f.category})` : '')).join('\n'), 'ลิงก์เปิดได้ 7 วันค่ะ'],
+    files.slice(0, 5).map((f, i) => ({ label: (f.name.length > 36 ? f.name.slice(0, 35) + '…' : f.name), uri: f.url, primary: i === 0 })));
+}
+
 export const accountUrl = (token: string) => `${SITE}/line/link?t=${encodeURIComponent(token)}`;
 
 /** Meeting link sent when the portfolio is approved. */
