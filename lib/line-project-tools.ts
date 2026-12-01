@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 // Read-only project data for the LINE assistant (production crew / PM with a linked HOOSE account).
 // Access = projects the person is a member of (project_members via their app account) or was confirmed for
-// through an Open Call. Never budgets, rates or other people's phone numbers.
+// through an Open Call. Crew names and phone numbers of the same project (like a call sheet); never budgets or rates.
 
 export type FileLink = { name: string; url: string; category: string };
 
@@ -44,7 +44,7 @@ export async function projectDetails(db: SupabaseClient, lineUserId: string, pro
   const [{ data: proj }, { data: ev }, { data: crew }, { data: cats }, { data: files }, { data: mem }] = await Promise.all([
     db.from('projects').select('name, brand, type, start_date, end_date, locations, call_time, synopsis, pm_name, pm_phone, party_code').eq('id', p.id).single(),
     db.from('events').select('type, date, time, title').eq('project_id', p.id).gte('date', today).order('date').limit(15),
-    db.from('crew_positions').select('dept, position, status, name').eq('project_id', p.id).order('sort'),
+    db.from('crew_positions').select('dept, position, status, name, phone').eq('project_id', p.id).order('sort'),
     db.from('doc_categories').select('id, title').eq('project_id', p.id).order('sort'),
     db.from('doc_files').select('name, category_id').eq('project_id', p.id).order('created_at'),
     db.from('project_members').select('position, role, profiles(full_name)').eq('project_id', p.id)
@@ -55,7 +55,7 @@ export async function projectDetails(db: SupabaseClient, lineUserId: string, pro
     project: proj,
     my_position: myPos?.position || null,
     schedule: (ev || []).map(e => ({ ...e, type: e.type === 'shoot' ? 'ถ่ายทำ' : e.type === 'brief' ? 'บรีฟ' : 'ประชุม' })),
-    crew_positions: (crew || []).map(c => ({ dept: c.dept, position: c.position, status: c.status === 'open' ? 'ยังว่าง' : 'มีคนแล้ว', name: c.name || null })),
+    crew_positions: (crew || []).map(c => ({ dept: c.dept, position: c.position, status: c.status === 'open' ? 'ยังว่าง' : 'มีคนแล้ว', name: c.name || null, phone: c.phone || null })),
     members: (mem || []).map(m => ({ name: (m.profiles as unknown as { full_name: string } | null)?.full_name || '', position: m.position || '' })).filter(m => m.name),
     documents: (files || []).map(f => ({ name: f.name, folder: cat.get(f.category_id) || '' }))
   };

@@ -250,7 +250,8 @@ async function pickRole(db: ReturnType<typeof sbAdmin>, u: LineUser, role: strin
 }
 
 // ---------- Production crew / general: name → email → phone in chat, then account + project ----------
-const STAFF_INTRO = 'ก่อนเข้าสู่ระบบ ขอข้อมูลติดต่อ 3 ข้อสั้นๆ นะคะ 😊';
+const STAFF_INTRO = 'ทีมงานโปรดักชันมาแล้ว 🎬 ยินดีต้อนรับเข้ากองค่ะ! ก่อนเริ่ม ขอข้อมูลติดต่อ 3 ข้อสั้นๆ นะคะ';
+const STAFF_FOUND = 'เจอบัญชี HOOSE ของคุณแล้วค่ะ 🎉 กดปุ่มด้านล่างเพื่อเข้าสู่ระบบ แล้วน้องฮูสจะดึงโปรเจกต์ของคุณมาให้เลย';
 const STAFF_READY = 'ขอบคุณค่ะ 🙏 ข้อมูลครบแล้ว ขั้นต่อไป กดปุ่มด้านล่างเพื่อสร้างบัญชีหรือเข้าสู่ระบบ HOOSE แล้วสร้างโปรเจกต์ใหม่ หรือเข้าร่วมด้วย Party Code ได้เลยค่ะ';
 const staffRoute = (u: LineUser) => u.role === 'crew' && !u.profile_id && ['new', 'applying'].includes(u.status);
 
@@ -281,12 +282,26 @@ async function staffIntake(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: str
     const { data: other } = await db.from('line_users').select('line_user_id').eq('email', got.email).neq('line_user_id', u.line_user_id).limit(1);
     if (other?.length) { const t = 'อีเมลนี้ถูกใช้กับบัญชี LINE อื่นแล้วค่ะ กรุณาพิมพ์อีเมลอื่น หรือติดต่อทีม HOOSE ค่ะ'; return { msgs: [text(t)], log: t }; }
   }
+  let found = false;
+  if (got.email) {
+    // Already has a HOOSE account with this email: fill what's missing from it, go straight to sign-in.
+    const { data: acct } = await db.from('profiles').select('full_name, phone').eq('email', got.email).maybeSingle();
+    if (acct) {
+      found = true;
+      if (!u.full_name && !got.full_name && acct.full_name) got.full_name = acct.full_name;
+      const ph = phoneDigits(acct.phone || '');
+      if (!u.phone && !got.phone && ph) got.phone = ph;
+    }
+  }
   if (Object.keys(got).length) {
     await db.from('line_users').update(got).eq('line_user_id', u.line_user_id);
     Object.assign(u, got);
   } else if (QUESTION.test(msg)) return null; // a question: the assistant answers it
   const q = editorNext(u);
-  if (!q) return { msgs: [text(STAFF_READY), staffLoginCard(signLink(u.line_user_id))], log: STAFF_READY + '\n[การ์ดเข้าสู่ระบบ]' };
+  if (!q || found) {
+    const head = found ? STAFF_FOUND : STAFF_READY;
+    return { msgs: [text(head), staffLoginCard(signLink(u.line_user_id))], log: head + '\n[การ์ดเข้าสู่ระบบ]' };
+  }
   const t = !Object.keys(got).length && (q === last || last.endsWith(q)) ? (ASK_AGAIN[q] || q) : q;
   return { msgs: [text(t)], log: t };
 }

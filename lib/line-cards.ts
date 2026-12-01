@@ -91,7 +91,7 @@ export function welcomeCard(name?: string): LineMessage {
     ['คุณคือใครคะ? เลือกด้านล่างได้เลยค่ะ 😊'],
     [
       { label: 'สมัครนักตัดต่อ', data: 'action=who&v=apply', display: 'สมัครนักตัดต่อ', primary: true },
-      { label: 'เข้าสู่ระบบ HOOSE', data: 'action=who&v=staff', display: 'เข้าสู่ระบบ HOOSE' }
+      { label: 'ทีมงานโปรดักชัน', data: 'action=who&v=staff', display: 'ทีมงานโปรดักชัน' }
     ]);
 }
 
@@ -195,9 +195,21 @@ export function projectStartCard(): LineMessage {
 
 /** Project documents as buttons (signed links, 7 days). */
 export function filesCard(files: { name: string; url: string; category: string }[]): LineMessage {
-  return card('เอกสารโปรเจกต์', 'เอกสารโปรเจกต์ 📎',
-    [files.map(f => '• ' + f.name + (f.category ? ` (${f.category})` : '')).join('\n'), 'ลิงก์เปิดได้ 7 วันค่ะ'],
-    files.slice(0, 5).map((f, i) => ({ label: (f.name.length > 36 ? f.name.slice(0, 35) + '…' : f.name), uri: f.url, primary: i === 0 })));
+  const one = (f: { name: string; url: string; category: string }) => {
+    const pdf = /\.pdf($|\?)/i.test(f.name) || /\.pdf(\?|$)/i.test(f.url);
+    return { type: 'bubble', size: 'kilo',
+      header: { type: 'box', layout: 'vertical', paddingAll: '14px', backgroundColor: BLUE,
+        contents: [{ type: 'text', text: pdf ? 'PDF · เอกสารโปรเจกต์' : 'เอกสารโปรเจกต์', color: '#FFFFFF', weight: 'bold', size: 'xs' }] },
+      body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+        { type: 'text', text: '📎 ' + f.name, weight: 'bold', size: 'md', color: INK, wrap: true, maxLines: 3 },
+        ...(f.category ? [{ type: 'text', text: 'โฟลเดอร์: ' + f.category, size: 'xs', color: GREY, wrap: true }] : []),
+        { type: 'text', text: 'ลิงก์เปิดได้ 7 วัน', size: 'xxs', color: GREY }
+      ] },
+      footer: { type: 'box', layout: 'vertical', contents: [button({ label: 'เปิดไฟล์', uri: f.url, primary: true })] } };
+  };
+  const list = files.slice(0, 5);
+  return { type: 'flex', altText: 'เอกสารโปรเจกต์: ' + list.map(f => f.name).join(', ').slice(0, 300),
+    contents: list.length === 1 ? one(list[0]) : { type: 'carousel', contents: list.map(one) } } as LineMessage;
 }
 
 export const accountUrl = (token: string) => `${SITE}/line/link?t=${encodeURIComponent(token)}`;
