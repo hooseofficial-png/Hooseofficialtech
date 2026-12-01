@@ -221,9 +221,16 @@ export const MEETING_URL = 'https://calendly.com/hooseofficial/30min';
  * Card for each pipeline step the team moves someone to:
  * interview (book a call) · onboarding (documents + data form) · approved (create a HOOSE account) · rejected · active.
  */
-export function resultCard(status: string, role: string | null, message: string, interviewUrl = '', linkToken = '', docs: { name: string; url: string }[] = []): LineMessage | null {
-  if (status === 'interview') return card('ผ่านการพิจารณาผลงาน · นัดคุยกับทีม', 'ผ่านการพิจารณาผลงาน', [message, 'กรุณากดปุ่มด้านล่างเพื่อเลือกเวลานัดคุย แล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ'],
-    [{ label: 'เลือกเวลานัดคุย', uri: interviewUrl || MEETING_URL, primary: true }]);
+/** Editor type shown when we announce a pass (never the price). */
+export const EDITOR_TYPE_TH: Record<string, string> = {
+  general: 'นักตัดต่อทั่วไป · นักตัดต่อคลิปสั้นฟรีแลนซ์ในระบบทั่วไป',
+  motion: 'AE Motion · นักตัดต่อคลิปสั้น After Effects'
+};
+
+export function resultCard(status: string, role: string | null, message: string, interviewUrl = '', linkToken = '', docs: { name: string; url: string }[] = [], editorType: string | null = null): LineMessage | null {
+  const typeLine = role === 'editor' && editorType && EDITOR_TYPE_TH[editorType] ? ['ประเภท: ' + EDITOR_TYPE_TH[editorType]] : [];
+  if (status === 'interview') return card('ผ่านการพิจารณาผลงาน · นัดสัมภาษณ์ พูดคุยกับทีม', 'ผ่านการพิจารณาผลงาน', [message, ...typeLine, 'กรุณากดปุ่มด้านล่างเพื่อเลือกเวลานัดสัมภาษณ์ พูดคุย แล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ'],
+    [{ label: 'เลือกเวลานัดสัมภาษณ์', uri: interviewUrl || MEETING_URL, primary: true }]);
   if (status === 'onboarding') return card('เอกสารและแบบฟอร์มข้อมูล', 'เอกสารและแบบฟอร์มข้อมูล', [
     message,
     docs.length ? '1. อ่านเอกสารด้านล่าง' : '',
@@ -233,7 +240,7 @@ export function resultCard(status: string, role: string | null, message: string,
     ...docs.slice(0, 3).map(d => ({ label: d.name.slice(0, 32), uri: d.url })),
     { label: 'กรอกแบบฟอร์มข้อมูล', uri: EDITOR_ONBOARD_FORM, primary: true }
   ]);
-  if (status === 'approved') return card('สร้างบัญชี HOOSE', 'สร้างบัญชี HOOSE', [message,
+  if (status === 'approved') return card('สร้างบัญชี HOOSE', 'สร้างบัญชี HOOSE', [message, ...typeLine,
     'กรุณากดปุ่มด้านล่างเพื่อสร้างบัญชีหรือเข้าสู่ระบบ แล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ'],
     linkToken ? [{ label: 'สร้างบัญชี / เข้าสู่ระบบ HOOSE', uri: accountUrl(linkToken), primary: true }] : []);
   if (status === 'rejected') return card('ผลการสมัคร', 'ผลการสมัคร', [message], []);

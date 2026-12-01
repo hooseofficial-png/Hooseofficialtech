@@ -28,7 +28,7 @@ type LineEvent = {
 };
 
 const MENU = /^(เมนู|menu|เริ่มใหม่|start)$/i;
-const USER_COLS = 'line_user_id, display_name, full_name, phone, email, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at, bot_paused';
+const USER_COLS = 'line_user_id, display_name, full_name, phone, email, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at, bot_paused, editor_type';
 const LOGIN = /^(เข้าสู่ระบบ|ล็อกอิน|login|sign ?in|ทีมงาน|ทีมงาน hoose)$/i;
 const APPLY = /^(สมัคร|ใบสมัคร|apply|liff|ฟอร์ม|ฟอร์มสมัคร)$/i;
 const STATUS = /^(สถานะ|สถานะของฉัน|สถานะงาน|status|เช็กสถานะ|เช็คสถานะ)$/i;
@@ -147,7 +147,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       const out = u.profile_id
         ? [resultCard('active', u.role, ACCOUNT_DONE_TEXTS.join(' '))!]
         : [text(`ยังไม่พบบัญชี HOOSE ที่ผูกกับ LINE ของคุณ${name} ค่ะ กรุณากดปุ่มด้านล่างเพื่อสร้างบัญชีหรือเข้าสู่ระบบ แล้วพิมพ์ "เสร็จสิ้น" อีกครั้งค่ะ`),
-           resultCard('approved', u.role, 'สร้างบัญชี / เข้าสู่ระบบ HOOSE', '', signLink(userId))!];
+           resultCard('approved', u.role, 'สร้างบัญชี / เข้าสู่ระบบ HOOSE', '', signLink(userId), [], u.editor_type ?? null)!];
       await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg }, { line_user_id: userId, role: 'assistant', content: u.profile_id ? '[บัญชีพร้อมแล้ว]' : '[ส่งลิงก์สร้างบัญชีอีกครั้ง]' }]);
       await reply(ev.replyToken, out);
       return;
@@ -158,7 +158,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       const now = new Date().toISOString();
       await db.from('line_users').update({ status: 'approved', status_changed_at: now }).eq('line_user_id', userId);
       const name = u.full_name || u.display_name || '';
-      const c = resultCard('approved', u.role, `ได้รับข้อมูลของคุณ${name} ครบถ้วนแล้วค่ะ`, '', signLink(userId))!;
+      const c = resultCard('approved', u.role, `ได้รับข้อมูลของคุณ${name} ครบถ้วนแล้วค่ะ`, '', signLink(userId), [], u.editor_type ?? null)!;
       await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg }, { line_user_id: userId, role: 'assistant', content: '[สร้างบัญชี HOOSE] ส่งลิงก์สร้างบัญชีแล้ว' }]);
       await reply(ev.replyToken, [c]);
       return;

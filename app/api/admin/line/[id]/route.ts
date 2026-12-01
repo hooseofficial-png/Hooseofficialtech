@@ -77,9 +77,9 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   const msg = (b.notify || '').trim().slice(0, 2000);
   if (msg) {
     try {
-      const { data: u } = await db.from('line_users').select('role, status, survey_done_at, interview_url, profile_id').eq('line_user_id', params.id).single();
+      const { data: u } = await db.from('line_users').select('role, status, survey_done_at, interview_url, profile_id, editor_type').eq('line_user_id', params.id).single();
       const docs = b.status === 'onboarding' ? await docLinks(db, u?.role ?? null) : [];
-      const cardMsg = b.status ? resultCard(b.status, u?.role ?? null, msg, u?.interview_url || '', signLink(params.id), docs) : null;
+      const cardMsg = b.status ? resultCard(b.status, u?.role ?? null, msg, u?.interview_url || '', signLink(params.id), docs, u?.editor_type ?? null) : null;
       await push(params.id, [withQuickMenu(cardMsg || text(msg), { role: u?.role ?? null, status: u?.status || '', profile_id: u?.profile_id ?? null, survey_done_at: u?.survey_done_at })]); sent = true;
       await db.from('line_messages').insert({ line_user_id: params.id, role: 'assistant', content: `[แอดมิน] ${msg}` });
     } catch (e) { sendError = (e as Error).message; }
