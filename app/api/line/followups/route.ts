@@ -75,7 +75,7 @@ function reAsk(u: U, name: string, lastBot = '', formSeen: boolean | null = null
     if (u.role === 'crew' && !u.profile_id) return crewNudge(u, name);
     return u.portfolio_url ? `หาก${who}ส่งผลงานครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ` : nextStep(u);
   }
-  if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดคุย" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
+  if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดสัมภาษณ์" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   if (u.status === 'onboarding') return `กรุณาอ่านเอกสารและกรอกแบบฟอร์มข้อมูล เมื่อเสร็จแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   if (u.status === 'approved' && !u.profile_id) return `กรุณากดปุ่ม "สร้างบัญชี / เข้าสู่ระบบ HOOSE" ในการ์ดด้านบน เมื่อเสร็จแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   return '';

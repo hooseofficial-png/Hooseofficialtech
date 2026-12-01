@@ -10,7 +10,7 @@ export const STATUS_CHIP: Record<string, string> = {
 };
 /** Default LINE message per status (editable before sending). It goes out inside a Flex card with the right button. */
 export const NOTIFY: Record<string, (name: string, role?: string | null) => string> = {
-  interview: n => `คุณ${n} ผ่านการพิจารณาผลงานแล้วค่ะ ทีม HOOSE ขอนัดคุย 30 นาที`,
+  interview: n => `คุณ${n} ผ่านการพิจารณาผลงานแล้วค่ะ ทีม HOOSE ขอนัดสัมภาษณ์ พูดคุย 30 นาที`,
   onboarding: n => `ขอบคุณคุณ${n} ที่สละเวลาคุยกับทีม HOOSE ค่ะ`,
   approved: n => `ได้รับข้อมูลของคุณ${n} ครบถ้วนแล้วค่ะ`,
   rejected: n => `ขอบคุณคุณ${n} ที่สนใจร่วมงานกับ HOOSE ค่ะ รอบนี้ยังไม่ตรงกับงานที่เปิดรับ ทีมจะเก็บผลงานไว้และติดต่อกลับเมื่อมีงานที่เหมาะสมค่ะ`,
