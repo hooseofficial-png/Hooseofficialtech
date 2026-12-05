@@ -153,7 +153,7 @@ export async function POST(req: Request) {
       count++;
     } catch (e) { console.error('followup', u.line_user_id, (e as Error).message); }
   }
-  // Every 5 minutes: questionnaires with no LINE chat yet get an e-mail at 15 min and 1 h 30 min.
+  // Every 5 minutes: questionnaires with no LINE chat yet get an e-mail at 15 min, 1 h 30 min, 1 day and 3 days.
   let mailed = 0;
   if (new Date(now).getUTCMinutes() % 5 === 0) {
     try { mailed = await formOnlyEmails(db, now); } catch (e) { console.error('form emails', (e as Error).message); }
@@ -167,7 +167,7 @@ const dig = (x: string) => { const d = (x || '').replace(/\D/g, '').replace(/^66
 
 /**
  * Google Form answered but no LINE chat matches it (email, phone or unique full name): the recruiting can't start.
- * E-mail the applicant twice — 15 min and 1 h 30 min after they sent the form — asking them to add HOOSE on LINE and
+ * E-mail the applicant up to 4 times — 15 min, 1 h 30 min, 1 day and 3 days after they sent the form — asking them to add HOOSE on LINE and
  * type "สมัครนักตัดต่อ". Each step is sent once per response (app_settings 'form_followups').
  */
 async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Promise<number> {
@@ -176,9 +176,10 @@ async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Prom
   if (!f.ok) return 0;
   const due = f.rows.map(r => {
     const age = now - r.ts;
-    const stage = age >= 90 * MIN && age < DAY ? '90m' : age >= 15 * MIN && age < 90 * MIN ? '15m' : '';
+    // 15 min · 1 h 30 min · 1 day · 3 days after the form (forms up to 7 days old; older ones get the current step once).
+    const stage = age >= 3 * DAY && age < 7 * DAY ? '3d' : age >= DAY && age < 3 * DAY ? '1d' : age >= 90 * MIN && age < DAY ? '90m' : age >= 15 * MIN && age < 90 * MIN ? '15m' : '';
     return { r, stage };
-  }).filter(x => x.stage && x.r.ts >= NEW_NUDGES_FROM && /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(x.r.email));
+  }).filter(x => x.stage && /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(x.r.email));
   if (!due.length) return 0;
   const { data: people } = await db.from('line_users').select('email, phone, full_name').eq('role', 'editor');
   const emails = new Set((people || []).map(p => (p.email || '').toLowerCase()).filter(Boolean));
@@ -194,7 +195,8 @@ async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Prom
     const id = String(r.ts);
     if ((sent[id] || []).includes(stage)) continue;
     const name = r.name ? 'คุณ' + r.name : 'คุณ';
-    const first = stage === '15m';
+    const first = stage === '15m' && !(sent[id] || []).length;
+    const missing = [!r.name && 'ชื่อ-นามสกุล', !dig(r.phone) && 'เบอร์โทร', !/^https?:/.test(r.portfolio || '') && 'ลิงก์ผลงาน'].filter(Boolean) as string[];
     const subject = first ? `HOOSE · อีกขั้นเดียว ใบสมัครนักตัดต่อของ${name}` : `HOOSE · ยังรอ${name}อยู่นะคะ (ใบสมัครนักตัดต่อ)`;
     const lines = [
       `สวัสดีค่ะ${name}`,
@@ -202,6 +204,7 @@ async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Prom
             : 'ใบสมัครของคุณยังไม่ได้เริ่มพิจารณา เพราะทีมยังไม่พบแชท LINE ของคุณค่ะ ทำขั้นตอนสั้น ๆ นี้ได้เลยนะคะ:',
       `1. แอดไลน์ HOOSE: ${OA_ADD}`,
       `2. กด "สมัครนักตัดต่อ" แล้วพิมพ์ ชื่อ-นามสกุล, อีเมล (${r.email}) และเบอร์โทร`,
+      ...(missing.length ? [`ข้อมูลที่ยังขาดในใบสมัคร: ${missing.join(', ')} (พิมพ์ในแชท LINE ได้เลยค่ะ)`] : []),
       '3. พิมพ์ "เสร็จสิ้น" น้องฮูสจะจับคู่ใบสมัครและยืนยันให้ในแชททันที',
       'ทีมจะแจ้งผลและติดต่องานผ่าน LINE ค่ะ ขอบคุณค่ะ',
       'ทีม HOOSE'

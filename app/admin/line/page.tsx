@@ -199,7 +199,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                 <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }} title="กรอก Google Form แล้ว แต่ยังไม่ได้ยืนยันอีเมลในแชท LINE จึงยังไม่รู้ว่าเป็นบัญชี LINE ไหน">{r.matched ? 'รอยืนยันใน LINE' : 'กรอกฟอร์มแล้ว · ยังไม่ยืนยันใน LINE'}</span>
                 {r.email && <span className="mut ell" style={{ fontSize: 11 }}>อีเมลในฟอร์ม: {r.email}</span>}
                 <Missing list={[!r.name && 'ชื่อ', !r.email && 'อีเมล', !r.phone && 'เบอร์โทร', !/^https?:/.test(r.portfolio) && 'ลิงก์ผลงาน']} />
-                {!(r.matched || suggest(r)) && <span className="mut" style={{ fontSize: 11 }}>ยังไม่พบแชท LINE ที่อีเมล เบอร์ หรือชื่อตรงกัน</span>}
+                {!(r.matched || suggest(r)) && <span className="mut" style={{ fontSize: 11 }}>ยังไม่พบแชท LINE ที่อีเมล เบอร์ หรือชื่อตรงกัน · ระบบส่งอีเมลตามอัตโนมัติ (15 นาที, 1.5 ชม., 1 วัน, 3 วัน){r.mailed ? ` · ส่งแล้ว ${r.mailed} ครั้ง` : ''}</span>}
                 <div className="row" style={{ gap: 6 }}>
                   {(r.matched || suggest(r)) && <button className="btn p sm" disabled={!!busy} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button>}
                   <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ปฏิเสธ</button>
@@ -236,7 +236,7 @@ function Missing({ list }: { list: (string | false)[] }) {
   if (!m.length) return null;
   return <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11, whiteSpace: 'normal' }}>ข้อมูลไม่ครบ: {m.join(', ')}</span>;
 }
-type FRow = { ts: number; name: string; email: string; phone: string; portfolio: string; matched: { id: string; name: string; status: string } | null };
+type FRow = { mailed?: number; ts: number; name: string; email: string; phone: string; portfolio: string; matched: { id: string; name: string; status: string } | null };
 /** Editor applications read from the Google Form responses sheet (read only) + one-time setup. */
 function FormSheet() {
   const [d, setD] = useState<{ configured: boolean; ok: boolean; error: string; url: string; script: string; rows: FRow[] } | null>(null);

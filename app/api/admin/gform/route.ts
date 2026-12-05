@@ -19,6 +19,7 @@ export async function GET() {
   const url = await getSetting(db, 'gform_url');
   const f = await formRows(db);
   if (f.ok) await autoLink(db, f.rows);
+  const mailed: Record<string, string[]> = JSON.parse((await getSetting(db, 'form_followups')) || '{}');
   const hidden = new Set<number>(JSON.parse((await getSetting(db, 'gform_dismissed')) || '[]'));
   const rows = f.rows.filter(r => !hidden.has(r.ts)).slice(0, 40);
   const emails = Array.from(new Set(rows.map(r => r.email).filter(Boolean)));
@@ -28,7 +29,7 @@ export async function GET() {
   const who = new Map((people || []).map(p => [p.email, { id: p.line_user_id, name: p.full_name || p.display_name, status: p.status }]));
   return NextResponse.json({
     configured: f.configured, ok: f.ok, error: f.error || '', url, script: APPS_SCRIPT(key, SITE + '/api/gform/hook'),
-    rows: rows.map(r => ({ ...r, matched: who.get(r.email) || null }))
+    rows: rows.map(r => ({ ...r, matched: who.get(r.email) || null, mailed: (mailed[String(r.ts)] || []).length }))
   });
 }
 
