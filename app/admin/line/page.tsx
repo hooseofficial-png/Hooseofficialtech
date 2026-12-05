@@ -133,6 +133,25 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
     toast(!res.ok ? (j.error || 'ไม่สำเร็จ') : j.sendError ? 'ยืนยันแล้ว แต่ส่ง LINE ไม่สำเร็จ' : `ยืนยันผลงานของ ${name} แล้ว · แจ้งใน LINE แล้ว`);
     reload();
   }
+  /** "ปฏิเสธ" on a Google Form card: reject the LINE person (if known, with the LINE message) and hide the response. */
+  async function rejectForm(r: FRow) {
+    const id = r.matched?.id || suggest(r);
+    const p = id ? (users || []).find(x => x.line_user_id === id) : undefined;
+    const name = p?.full_name || r.name || p?.display_name || 'ผู้สมัคร';
+    if (!confirm(id ? `ปฏิเสธใบสมัครของ ${name} และแจ้งทาง LINE?` : `ปฏิเสธใบสมัครของ ${name}? (ไม่พบแชท LINE จึงจะซ่อนการ์ดนี้อย่างเดียว)`)) return;
+    setBusy('f' + r.ts);
+    let ok = true; let sendErr = '';
+    if (id) {
+      const res = await fetch(`/api/admin/line/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ form_ts: r.ts, form_keep: true, status: 'rejected', resolve: true, notify: NOTIFY.rejected(name, 'editor') }) });
+      const j = await res.json().catch(() => ({})); ok = res.ok; sendErr = j.sendError || (res.ok ? '' : j.error || 'ไม่สำเร็จ');
+    }
+    if (ok) await fetch('/api/admin/gform', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dismiss: r.ts }) });
+    setBusy('');
+    toast(!ok ? sendErr : sendErr ? 'ปฏิเสธแล้ว แต่ส่ง LINE ไม่สำเร็จ' : id ? `ปฏิเสธ ${name} · แจ้งใน LINE แล้ว` : `ปฏิเสธ ${name} แล้ว`);
+    if (ok) setFormRowsNew(x => x.filter(y => y.ts !== r.ts));
+    reload();
+  }
   if (!users) return <div className="empty">กำลังโหลด…</div>;
   const candidates = users.filter(u => u.role === 'editor' && ['new', 'applying'].includes(u.status));
   // Suggest the LINE chat with the same phone or (unique) full name as the form.
@@ -148,7 +167,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
   const actions = (u: U) => {
     const b = !!busy;
     switch (u.status) {
-      case 'applied': return <><button className="btn p sm" disabled={b} onClick={() => move(u, 'interview', 'ผ่าน → นัดคุย')}>✓ ผ่าน · นัดคุย</button><button className="btn sm ghost" disabled={b} onClick={() => confirm('ปฏิเสธและแจ้งทาง LINE?') && move(u, 'rejected', 'ปฏิเสธ')}>ปฏิเสธ</button></>;
+      case 'applied': return <><button className="btn p sm" disabled={b} onClick={() => move(u, 'interview', 'อนุมัติ')}>✓ อนุมัติ</button><button className="btn sm ghost" disabled={b} onClick={() => confirm('ปฏิเสธและแจ้งทาง LINE?') && move(u, 'rejected', 'ปฏิเสธ')}>ปฏิเสธ</button></>;
       case 'interview': return <><button className="btn p sm" disabled={b} onClick={() => move(u, 'onboarding', 'ส่งเอกสาร + ฟอร์ม')}>คุยเสร็จ · ส่งเอกสาร</button><button className="btn sm ghost" disabled={b} onClick={() => confirm('ไม่ผ่านและแจ้งทาง LINE?') && move(u, 'rejected', 'ไม่ผ่าน')}>ไม่ผ่าน</button></>;
       case 'onboarding': return <button className="btn sm ghost" disabled={b} onClick={() => move(u, 'onboarding', 'ส่งเอกสารซ้ำ')}>ส่งเอกสารซ้ำ</button>;
       case 'approved': return <button className="btn sm ghost" disabled={b} onClick={() => move(u, 'approved', 'ส่งลิงก์ซ้ำ')}>ส่งลิงก์สร้างบัญชีซ้ำ</button>;
@@ -179,9 +198,12 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                 {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" className="ell" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ดูผลงาน</a>}
                 <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }} title="กรอก Google Form แล้ว แต่ยังไม่ได้ยืนยันอีเมลในแชท LINE จึงยังไม่รู้ว่าเป็นบัญชี LINE ไหน">{r.matched ? 'รอยืนยันใน LINE' : 'กรอกฟอร์มแล้ว · ยังไม่ยืนยันใน LINE'}</span>
                 {r.email && <span className="mut ell" style={{ fontSize: 11 }}>อีเมลในฟอร์ม: {r.email}</span>}
-                {r.matched || suggest(r)
-                  ? <div className="row" style={{ gap: 6 }}><button className="btn p sm" disabled={!!busy} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button></div>
-                  : <span className="mut" style={{ fontSize: 11 }}>ยังไม่พบแชท LINE ที่อีเมล เบอร์ หรือชื่อตรงกัน</span>}
+                <Missing list={[!r.name && 'ชื่อ', !r.email && 'อีเมล', !r.phone && 'เบอร์โทร', !/^https?:/.test(r.portfolio) && 'ลิงก์ผลงาน']} />
+                {!(r.matched || suggest(r)) && <span className="mut" style={{ fontSize: 11 }}>ยังไม่พบแชท LINE ที่อีเมล เบอร์ หรือชื่อตรงกัน</span>}
+                <div className="row" style={{ gap: 6 }}>
+                  {(r.matched || suggest(r)) && <button className="btn p sm" disabled={!!busy} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button>}
+                  <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ปฏิเสธ</button>
+                </div>
               </article>))}
             {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '6px 4px' }}>ว่าง</span> : list.map(u => {
               const name = u.full_name || u.display_name || 'ไม่ทราบชื่อ';
@@ -195,6 +217,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                     </div>
                   </div>
                   {u.portfolio_url && st.key === 'applied' && <a href={u.portfolio_url} target="_blank" rel="noreferrer" className="ell" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ดูผลงาน</a>}
+                  {['applied', 'interview'].includes(st.key) && <Missing list={[!u.full_name && 'ชื่อจริง', u.role === 'editor' && !u.email && 'อีเมล', u.role === 'editor' && !u.phone && 'เบอร์โทร', !u.portfolio_url && 'ลิงก์ผลงาน']} />}
                   {isProblem(u) && <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11 }} title={u.attention_note}>มีปัญหา</span>}
                   {u.role === 'editor' && <EditorPrice u={u} reload={reload} />}
                   <span className="mut" style={{ fontSize: 11 }}>เข้าขั้นนี้ {since(u)}</span>
@@ -207,6 +230,12 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
   </>;
 }
 
+/** "ข้อมูลไม่ครบ: …" chip (nothing when complete). */
+function Missing({ list }: { list: (string | false)[] }) {
+  const m = list.filter(Boolean) as string[];
+  if (!m.length) return null;
+  return <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11, whiteSpace: 'normal' }}>ข้อมูลไม่ครบ: {m.join(', ')}</span>;
+}
 type FRow = { ts: number; name: string; email: string; phone: string; portfolio: string; matched: { id: string; name: string; status: string } | null };
 /** Editor applications read from the Google Form responses sheet (read only) + one-time setup. */
 function FormSheet() {

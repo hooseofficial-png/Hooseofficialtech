@@ -19,7 +19,8 @@ export async function GET() {
   const url = await getSetting(db, 'gform_url');
   const f = await formRows(db);
   if (f.ok) await autoLink(db, f.rows);
-  const rows = f.rows.slice(0, 40);
+  const hidden = new Set<number>(JSON.parse((await getSetting(db, 'gform_dismissed')) || '[]'));
+  const rows = f.rows.filter(r => !hidden.has(r.ts)).slice(0, 40);
   const emails = Array.from(new Set(rows.map(r => r.email).filter(Boolean)));
   const { data: people } = emails.length
     ? await db.from('line_users').select('line_user_id, email, full_name, display_name, status').in('email', emails)
@@ -33,7 +34,15 @@ export async function GET() {
 
 export async function POST(req: Request) {
   if (!(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const { url } = await req.json().catch(() => ({})) as { url?: string };
+  const { url, dismiss } = await req.json().catch(() => ({})) as { url?: string; dismiss?: number };
+  if (typeof dismiss === 'number') {
+    // "ปฏิเสธ" on a form-only card: hide this response from the pipeline (the sheet itself is not touched).
+    const db = sbAdmin();
+    const list: number[] = JSON.parse((await getSetting(db, 'gform_dismissed')) || '[]');
+    if (!list.includes(dismiss)) list.push(dismiss);
+    await setSetting(db, 'gform_dismissed', JSON.stringify(list.slice(-500)));
+    return NextResponse.json({ ok: true });
+  }
   const u = (url || '').trim();
   if (u && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) return NextResponse.json({ error: 'ลิงก์ต้องเป็น Web app URL ของ Apps Script (https://script.google.com/macros/s/…/exec)' }, { status: 400 });
   const db = sbAdmin();
