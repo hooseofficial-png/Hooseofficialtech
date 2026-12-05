@@ -373,7 +373,10 @@ async function noRepeat(db: ReturnType<typeof sbAdmin>, u: LineUser, userMsg: st
     attention_note: `มีปัญหา · น้องฮูสเกือบส่งข้อความซ้ำ ("${dup}") หลังผู้ใช้พิมพ์ "${userMsg.slice(0, 80)}"` }).eq('line_user_id', u.line_user_id);
   const rest = msgs.filter(m => !isText(m));
   if (rest.some(m => m.type === 'text')) return rest;
-  return said.has(HOLD) ? rest : [text(HOLD), ...rest];
+  if (!said.has(HOLD)) return [text(HOLD), ...rest];
+  // Never go silent: repeat the person's current step (short, once per message) instead of nothing.
+  const step = fallbackFor(u).text;
+  return step && step !== HOLD ? [text(step), ...rest] : rest;
 }
 
 /** The bot's message before the one the assistant just stored (the assistant logs its own turn first). */

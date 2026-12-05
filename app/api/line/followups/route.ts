@@ -14,7 +14,7 @@ import { formRows, nameKey, type FormRow } from '@/lib/gform';
 // Each nudge is sent once (line_reminders kind 'nudge'); a nudge never triggers another nudge.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 60; // Google Sheets reads can be slow; 30 s timed out a few times
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 /** 15 min / 1 h 30 min nudges only for silences that start after this change went live (no burst to older chats). */

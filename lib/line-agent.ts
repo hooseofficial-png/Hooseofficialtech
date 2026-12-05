@@ -370,6 +370,11 @@ export function fallbackFor(u: LineUser): { text: string; card: 'welcome' | 'for
     return { text: 'ขั้นตอนถัดไป ตอบแบบสอบถามจากปุ่มด้านล่าง (ไม่เกิน 5 นาที) ส่งแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้นะคะ 😊', card: 'form' };
   }
   if (u.status === 'applied') return { text: 'ได้รับใบสมัครของคุณแล้วค่ะ ทีม HOOSE จะแจ้งผลภายใน 1-3 วัน ในแชทนี้นะคะ', card: null };
+  // Later recruiting steps: always point to the step they are on (never a bare "we'll reply").
+  if (u.status === 'interview' && !u.interview_booked_at) return { text: 'ขั้นตอนตอนนี้: เลือกเวลานัดสัมภาษณ์ 30 นาทีที่ https://calendly.com/hooseofficial/30min นัดแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };
+  if (u.status === 'interview') return { text: 'ได้รับการนัดหมายของคุณแล้วค่ะ ทีม HOOSE จะพบคุณตามเวลาที่นัดไว้ และแจ้งขั้นตอนถัดไปในแชทนี้ค่ะ', card: null };
+  if (u.status === 'onboarding') return { text: 'ขั้นตอนตอนนี้: อ่านเอกสารและกรอกแบบฟอร์มข้อมูลจากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };
+  if (u.status === 'approved' && !u.profile_id) return { text: 'ขั้นตอนตอนนี้: สร้างบัญชี HOOSE จากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };
   return { text: 'รับทราบค่ะ ทีม HOOSE จะตอบกลับในแชทนี้นะคะ', card: null };
 }
 export const sorryFor = (u: LineUser) => fallbackFor(u).text;
