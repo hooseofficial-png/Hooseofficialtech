@@ -26,6 +26,8 @@ export async function GET(req: Request) {
     j('https://api.line.me/v2/bot/message/quota/consumption', { headers: H }),
     j('https://api.line.me/v2/bot/channel/webhook/endpoint', { headers: H })
   ]);
+  const who = new URL(req.url).searchParams.get('user');
+  const profile = who && /^U[0-9a-f]{32}$/.test(who) ? await j('https://api.line.me/v2/bot/profile/' + who, { headers: H }) : null;
   const model = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
   const ai = await j('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -34,6 +36,7 @@ export async function GET(req: Request) {
   });
   return NextResponse.json({
     env: { line_secret: !!process.env.LINE_CHANNEL_SECRET, line_token: !!process.env.LINE_CHANNEL_ACCESS_TOKEN, anthropic_key: !!process.env.ANTHROPIC_API_KEY, model, liff: !!(process.env.NEXT_PUBLIC_LIFF_ID || process.env.NEXT_LIFF_ID) },
+    user: profile ? { status: profile.status, following: profile.status === 200, name: (profile.body as { displayName?: string })?.displayName } : null,
     line: { info: { status: info.status, name: (info.body as { displayName?: string })?.displayName }, quota, used, webhook },
     ai: { status: ai.status, error: ai.status === 200 ? null : ai.body }
   });
