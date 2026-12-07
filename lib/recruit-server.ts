@@ -23,13 +23,15 @@ export async function recruitLinks(db: SupabaseClient): Promise<RecruitLinks> {
 
 // ---------- Calendly ----------
 
-export const calendlyConfigured = () => !!process.env.CALENDLY_TOKEN;
+/** The token as saved in Vercel (either spelling). */
+const calToken = () => process.env.CALENDLY_TOKEN || process.env.Calendly_Token || process.env.CALENDLY_API_TOKEN || '';
+export const calendlyConfigured = () => !!calToken();
 type CalEvent = { uri: string; start_time: string; status: string };
 type Invitee = { email: string; name: string; status: string };
 
 async function cal<T>(path: string): Promise<T> {
   const r = await fetch(path.startsWith('http') ? path : 'https://api.calendly.com' + path, {
-    headers: { Authorization: 'Bearer ' + process.env.CALENDLY_TOKEN, 'Content-Type': 'application/json' }, cache: 'no-store'
+    headers: { Authorization: 'Bearer ' + calToken(), 'Content-Type': 'application/json' }, cache: 'no-store'
   });
   if (!r.ok) throw new Error(`Calendly ${r.status}: ${(await r.text()).slice(0, 200)}`);
   return r.json() as Promise<T>;
