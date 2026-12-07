@@ -6,7 +6,7 @@ export type RU = {
   applied_at?: string | null; status_changed_at?: string | null;
   interview_booked_at?: string | null; interview_at?: string | null; interview_done_at?: string | null; no_show_count?: number;
   trial_sent_at?: string | null; trial_due_at?: string | null; trial_submitted_at?: string | null; trial_url?: string | null;
-  offer_sent_at?: string | null; offer_answer?: string | null; offer_answered_at?: string | null; rate?: number | null; editor_type?: string | null;
+  offer_sent_at?: string | null; offer_answer?: string | null; offer_scope?: string | null; interview_join_url?: string | null; offer_answered_at?: string | null; rate?: number | null; editor_type?: string | null;
   docs_sent_at?: string | null; docs_submitted_at?: string | null; docs_verified_at?: string | null;
   welcome_sent_at?: string | null; profile_id?: string | null; clickup_user_id?: number | null; clickup_joined_at?: string | null;
 };
@@ -15,9 +15,9 @@ export const JOURNEY = [
   { key: 'applied',    no: 1, title: 'ตรวจผลงาน',          hint: 'ดูผลงาน → อนุมัติ / ปฏิเสธ' },
   { key: 'interview',  no: 2, title: 'สัมภาษณ์',           hint: 'นัดผ่าน Calendly · เตือนใน LINE 1 ชม.ก่อน' },
   { key: 'trial',      no: 3, title: 'ผลงานทดลอง',        hint: 'ส่งโจทย์ → รับงาน → ผ่าน / ไม่ผ่าน' },
-  { key: 'offer',      no: 4, title: 'ตกลงราคา',           hint: 'ทีมประเมินราคา → ผู้สมัครกดยอมรับใน LINE' },
+  { key: 'offer',      no: 4, title: 'ตกลงรายละเอียดงาน',   hint: 'Workscope + เรทราคา → ผู้สมัครกดตกลงใน LINE' },
   { key: 'onboarding', no: 5, title: 'เอกสาร + ยืนยันตัวตน', hint: 'ผู้สมัครส่งข้อมูล/เซ็น → ทีมตรวจภายใน 3 วัน' },
-  { key: 'approved',   no: 6, title: 'ยินดีต้อนรับ + ClickUp', hint: 'คู่มือ ClickUp + นโยบาย → เข้า Workspace' },
+  { key: 'approved',   no: 6, title: 'เสร็จสิ้น',            hint: 'การ์ดยินดีต้อนรับ + ClickUp → เข้า Workspace' },
   { key: 'active',     no: 7, title: 'พร้อมรับงาน',         hint: 'ทีมงานตัดต่อ HOOSE' }
 ] as const;
 
@@ -37,8 +37,8 @@ export function subStep(u: RU): string {
       if (!u.trial_sent_at) return 'รอส่งโจทย์';
       return u.trial_submitted_at ? 'ส่งงานแล้ว · รอตรวจ' : 'รอผู้สมัครส่งงาน';
     case 'offer':
-      if (!u.offer_sent_at) return 'รอส่งข้อเสนอ';
-      return u.offer_answer === 'talk' ? 'ขอคุยเรื่องราคา' : 'รอตอบรับราคา';
+      if (!u.offer_sent_at) return 'รอส่งรายละเอียดงาน';
+      return u.offer_answer === 'talk' ? 'ขอคุยรายละเอียดเพิ่ม' : 'รอผู้สมัครตกลง';
     case 'onboarding':
       if (u.docs_verified_at) return 'ยืนยันแล้ว';
       return u.docs_submitted_at ? 'ส่งเอกสารแล้ว · รอตรวจ' : 'รอผู้สมัครส่งเอกสาร';
@@ -76,8 +76,8 @@ export function alerts(u: RU): { level: 'red' | 'amber'; text: string }[] {
       if (u.trial_submitted_at && ago(u.trial_submitted_at) > 2 * D) late('รอตรวจงานทดลองเกิน 2 วัน');
       break;
     case 'offer':
-      if (!u.offer_sent_at && ago(since) > D) late('ยังไม่ส่งข้อเสนอราคา');
-      if (u.offer_answer === 'talk') late('ผู้สมัครขอคุยเรื่องราคา');
+      if (!u.offer_sent_at && ago(since) > D) late('ยังไม่ส่งรายละเอียดงาน');
+      if (u.offer_answer === 'talk') late('ผู้สมัครขอคุยรายละเอียดเพิ่ม');
       break;
     case 'onboarding': if (u.docs_submitted_at && !u.docs_verified_at && ago(u.docs_submitted_at) > 3 * D) late('ตรวจเอกสารเกิน 3 วัน'); break;
     case 'approved': if (u.profile_id && !u.clickup_joined_at && ago(since) > D) late('ยังไม่เพิ่มเข้า ClickUp'); break;

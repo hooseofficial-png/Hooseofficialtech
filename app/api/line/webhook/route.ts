@@ -580,25 +580,25 @@ async function claimEditing(db: ReturnType<typeof sbAdmin>, u: LineUser, callId:
   await reply(replyToken, [r.card]);
 }
 
-/** Price offer card: "ยอมรับราคา" → documents step (card sent now) · "ขอคุยเพิ่ม" → the team is flagged. */
+/** Price offer card: "ตกลง" → documents step (card sent now) · "ขอคุยเพิ่ม" → the team is flagged. */
 async function offerAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, a: string, replyToken = '') {
   const name = u.full_name || u.display_name || '';
   const now = new Date().toISOString();
   if (u.status !== 'offer' || !u.offer_sent_at) { await reply(replyToken, [text('ข้อเสนอนี้ไม่อยู่ในขั้นตอนปัจจุบันแล้วค่ะ หากมีคำถาม พิมพ์แจ้งทีมได้เลยค่ะ')]); return; }
   if (a === 'yes') {
     await db.from('line_users').update({ offer_answer: 'accepted', offer_answered_at: now, status: 'onboarding', status_changed_at: now, docs_sent_at: now, docs_submitted_at: null, docs_verified_at: null }).eq('line_user_id', u.line_user_id);
-    await logEvent(db, u.line_user_id, 'ยอมรับราคา', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
-    await logEvent(db, u.line_user_id, 'ยอมรับราคา → ส่งเอกสาร', 'ส่งการ์ดเอกสารอัตโนมัติ', 'ระบบ', 'stage');
+    await logEvent(db, u.line_user_id, 'ตกลงรายละเอียดงาน', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
+    await logEvent(db, u.line_user_id, 'ตกลงรายละเอียดงาน → ส่งเอกสาร', 'ส่งการ์ดเอกสารอัตโนมัติ', 'ระบบ', 'stage');
     const docs = await docLinks(db, u.role);
-    const msg = `ขอบคุณคุณ${name} ที่ตอบรับข้อเสนอค่ะ ขั้นต่อไปคือส่งข้อมูลส่วนตัวและเอกสาร`;
+    const msg = `ขอบคุณคุณ${name} ที่ตกลงรายละเอียดงานค่ะ ขั้นต่อไปคือส่งข้อมูลส่วนตัวและเอกสาร`;
     const c = resultCard('onboarding', u.role, msg, '', '', docs, u.editor_type ?? null)!;
-    await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: 'ยอมรับราคา' }, { line_user_id: u.line_user_id, role: 'assistant', content: msg }]);
+    await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: 'ตกลงรายละเอียดงาน' }, { line_user_id: u.line_user_id, role: 'assistant', content: msg }]);
     await reply(replyToken, [c]);
     return;
   }
-  await db.from('line_users').update({ offer_answer: 'talk', offer_answered_at: now, needs_attention: true, attention_note: 'มีปัญหา · ผู้สมัครขอคุยเรื่องราคา', attention_at: now }).eq('line_user_id', u.line_user_id);
+  await db.from('line_users').update({ offer_answer: 'talk', offer_answered_at: now, needs_attention: true, attention_note: 'มีปัญหา · ผู้สมัครขอคุยรายละเอียดงานเพิ่ม', attention_at: now }).eq('line_user_id', u.line_user_id);
   await logEvent(db, u.line_user_id, 'ขอคุยเรื่องราคา', '', 'ผู้สมัคร', 'candidate');
-  const out = `รับทราบค่ะ ทีม HOOSE จะติดต่อคุณ${name} เรื่องราคาในแชทนี้โดยเร็วค่ะ`;
+  const out = `รับทราบค่ะ ทีม HOOSE จะติดต่อคุณ${name} เรื่องรายละเอียดงานในแชทนี้โดยเร็วค่ะ`;
   await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: 'ขอคุยเรื่องราคาเพิ่ม' }, { line_user_id: u.line_user_id, role: 'assistant', content: out }]);
   await reply(replyToken, [text(out)]);
 }

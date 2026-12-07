@@ -9,7 +9,7 @@ import { JOURNEY, alerts, interviewOrder, subStep, teamTurn, thTime } from '@/li
 type U = { line_user_id: string; display_name: string; full_name: string; phone: string; email: string; role: string | null; status: string; position: string; portfolio_url: string; following: boolean; last_seen_at: string; applied_at: string | null; created_at: string; status_changed_at: string | null; needs_attention: boolean; attention_note: string; survey: Record<string, string | string[]>; survey_done_at: string | null; picture_url: string; editor_type: 'general' | 'motion' | null; rate: number | null; bank_name: string | null; bank_account: string | null;
   profile_id: string | null; clickup_user_id: number | null; interview_booked_at: string | null; interview_at: string | null; interview_done_at: string | null; interview_reminded_at: string | null; no_show_count: number;
   trial_brief: string | null; trial_due_at: string | null; trial_sent_at: string | null; trial_url: string | null; trial_submitted_at: string | null;
-  offer_sent_at: string | null; offer_answer: string | null; offer_answered_at: string | null; docs_sent_at: string | null; docs_submitted_at: string | null; docs_verified_at: string | null; welcome_sent_at: string | null; clickup_joined_at: string | null };
+  offer_sent_at: string | null; offer_answer: string | null; offer_answered_at: string | null; docs_sent_at: string | null; docs_submitted_at: string | null; docs_verified_at: string | null; welcome_sent_at: string | null; clickup_joined_at: string | null; offer_scope: string | null; interview_join_url: string | null };
 const ED_TYPE: Record<string, { label: string; min: number; max: number }> = { general: { label: 'ทั่วไป', min: 300, max: 500 }, motion: { label: 'After Effects Motion', min: 800, max: 1500 } };
 const isProblem = (u: { needs_attention: boolean; attention_note: string }) => u.needs_attention && /^มีปัญหา/.test(u.attention_note || '');
 const CONFIRM_TEXT = (name: string) => `ได้รับใบสมัครของคุณ${name} เรียบร้อยแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ภายใน 1-3 วัน ในแชทนี้นะคะ ขอบคุณค่า`;
@@ -101,7 +101,7 @@ export default function LineAdmin() {
 
 /** Recruiting journey: 7 stages, each card shows the sub-step, what's overdue, and the one human action that moves it on. */
 function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState(''); const [over, setOver] = useState('');
   // Google Form applications not finished in LINE yet (no "เสร็จสิ้น", or not linked to a LINE person).
   const [formRowsNew, setFormRowsNew] = useState<FRow[]>([]);
   useEffect(() => { fetch('/api/admin/gform').then(r => r.json()).then(j => setFormRowsNew((j.rows || []).filter((r: FRow) =>
@@ -163,6 +163,23 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
     return byName.length === 1 ? byName[0].line_user_id : '';
   };
   const inJourney = users.filter(u => (u.role === 'editor' || u.role === 'crew') && JOURNEY.some(j => j.key === u.status));
+  /** Drag & drop: forward = that stage's normal step (with its LINE message) · backward = move only, no message. */
+  function dropTo(u: U, to: string) {
+    if (u.status === to) return;
+    const from = JOURNEY.findIndex(j => j.key === u.status), dest = JOURNEY.findIndex(j => j.key === to);
+    const title = JOURNEY[dest].title, name = nm(u);
+    if (dest < from || from < 0) {
+      if (confirm(`ย้าย ${name} กลับไป "${title}"? (ไม่ส่งข้อความ LINE)`)) act(u, { status: to, step: 'move' }, `ย้ายไป ${title}`);
+      return;
+    }
+    if (to === 'trial') {
+      const brief = prompt(`โจทย์ผลงานทดลองสำหรับ ${name} (บรีฟ + ลิงก์ฟุตเทจ) · กำหนดส่ง 3 วัน`, u.trial_brief || '');
+      if (!brief?.trim()) return;
+      act(u, { status: 'trial', trial_brief: brief, trial_due_at: new Date(Date.now() + 3 * DAY).toISOString(), notify: NOTIFY.trial(name, u.role) }, 'ส่งผลงานทดลอง');
+      return;
+    }
+    move(u, to, `ย้ายไป ${title}`, {}, `ย้าย ${name} ไป "${title}" และส่งข้อความใน LINE?`);
+  }
   const late = inJourney.map(u => ({ u, a: alerts(u) })).filter(x => x.a.length);
   return <>
     <details className="card" style={{ padding: '10px 16px' }}>
@@ -175,7 +192,8 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
         {late.map(({ u, a }) => <Link key={u.line_user_id} href={`/admin/line/${u.line_user_id}`} className="chip" style={{ fontSize: 12 }}>{nm(u)} · {a[0].text}</Link>)}
       </div>
     </section>}
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(230px, 1fr))', gap: 12, overflowX: 'auto', paddingBottom: 6 }}>
+    {/* All 7 stages side by side (wider than the page column) · drag a card to another stage to move it. */}
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 8, width: 'calc(100vw - 40px)', maxWidth: 1800, marginLeft: 'max(calc(50% - 50vw + 20px), calc(50% - 900px))', paddingBottom: 6 }}>
       {JOURNEY.map(st => {
         let list = inJourney.filter(u => u.status === st.key);
         list = st.key === 'interview' ? list.sort(interviewOrder)
@@ -183,8 +201,10 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
         const total = list.length;
         if (st.key === 'active') list = list.reverse().slice(0, 8);
         return (
-          <section key={st.key} style={{ background: 'var(--soft)', borderRadius: 14, padding: 10, display: 'flex', flexDirection: 'column', gap: 8, minHeight: 120 }}>
-            <div className="between" style={{ padding: '2px 4px' }}><b style={{ fontSize: 14 }}>{st.no}. {st.title}</b><span className="chip">{total + (st.key === 'applied' ? formRowsNew.length : 0)}</span></div>
+          <section key={st.key} onDragOver={e => { e.preventDefault(); setOver(st.key); }} onDragLeave={() => setOver(o => o === st.key ? '' : o)}
+            onDrop={e => { e.preventDefault(); setOver(''); const id = e.dataTransfer.getData('text/plain'); const u = users.find(x => x.line_user_id === id); if (u) dropTo(u, st.key); }}
+            style={{ background: over === st.key ? '#E8E6FF' : 'var(--soft)', outline: over === st.key ? '2px dashed var(--blue)' : 'none', borderRadius: 12, padding: 8, display: 'flex', flexDirection: 'column', gap: 6, minHeight: 160, minWidth: 0 }}>
+            <div className="between" style={{ padding: '2px 2px', gap: 4 }}><b style={{ fontSize: 13 }}>{st.no}. {st.title}</b><span className="chip">{total + (st.key === 'applied' ? formRowsNew.length : 0)}</span></div>
             {st.key === 'applied' && formRowsNew.map(r => (
               <article key={'f' + r.ts} className="card" style={{ padding: 12, gap: 6, borderStyle: 'dashed' }}>
                 <div style={{ minWidth: 0 }}>
@@ -218,7 +238,8 @@ function JourneyCard({ u, n, busy, act, move, reload }: { u: U; n: number; busy:
   const name = u.full_name || u.display_name || 'ไม่ทราบชื่อ';
   const a = alerts(u); const turn = teamTurn(u);
   const [form, setForm] = useState<'' | 'time' | 'trial'>('');
-  const [iv, setIv] = useState(toLocalInput(u.interview_at));
+  const [iv, setIv] = useState(toLocalInput(u.interview_at)); const [meet, setMeet] = useState(u.interview_join_url || '');
+  const [scope, setScope] = useState(u.offer_scope || ''); const [rate, setRate] = useState(u.rate ? String(u.rate) : '');
   const [brief, setBrief] = useState(u.trial_brief || '');
   const [due, setDue] = useState(toLocalInput(u.trial_due_at) || toLocalInput(new Date(Date.now() + 3 * DAY).toISOString()));
   const sendTrial = (resend: boolean) => {
@@ -231,10 +252,11 @@ function JourneyCard({ u, n, busy, act, move, reload }: { u: U; n: number; busy:
     <button className={'btn sm' + (primary ? ' p' : '')} disabled={busy || disabled} onClick={onClick}>{label}</button>;
   const line = u.status === 'interview' && u.interview_at ? thTime(u.interview_at) : subStep(u);
   return (
-    <details className="card" open={turn && u.status !== 'active'} style={{ padding: 10, gap: 8, borderColor: a.length ? '#E5484D' : undefined }}>
+    <details className="card" open={turn && u.status !== 'active'} draggable onDragStart={e => { e.dataTransfer.setData('text/plain', u.line_user_id); e.dataTransfer.effectAllowed = 'move'; }}
+      style={{ padding: 8, gap: 6, cursor: 'grab', minWidth: 0, borderColor: a.length ? '#E5484D' : undefined }}>
       <summary style={{ listStyle: 'none', cursor: 'pointer', display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}>
         {n > 0 && <b style={{ fontSize: 12, color: 'var(--blue)', minWidth: 20 }}>#{n}</b>}
-        {u.picture_url ? <img src={u.picture_url} alt="" className="av" style={{ objectFit: 'cover', width: 26, height: 26 }} /> : <span className="av" style={{ width: 26, height: 26 }}>{name[0]}</span>}
+        {u.picture_url ? <img src={u.picture_url} alt="" className="av" style={{ objectFit: 'cover', width: 22, height: 22, flex: '0 0 22px' }} /> : <span className="av" style={{ width: 22, height: 22, flex: '0 0 22px' }}>{name[0]}</span>}
         <div style={{ minWidth: 0, flex: 1 }}>
           <b className="ell" style={{ display: 'block', fontSize: 13 }}>{name}</b>
           <span className="ell" style={{ fontSize: 11, display: 'block', color: a.length ? '#E5484D' : 'var(--mut, #8A8AA3)' }}>{a[0]?.text || line}</span>
@@ -251,41 +273,37 @@ function JourneyCard({ u, n, busy, act, move, reload }: { u: U; n: number; busy:
           {B('✓ อนุมัติ', () => move(u, 'interview', 'อนุมัติ → นัดสัมภาษณ์'), true)}{no('ปฏิเสธ')}</div>}
 
         {u.status === 'interview' && <>
-          {form === 'time' && <div className="row" style={{ gap: 6 }}>
+          {form === 'time' && <>
             <input type="datetime-local" className="in-t" value={iv} onChange={e => setIv(e.target.value)} />
-            {B('บันทึก', () => { act(u, { interview_at: fromLocalInput(iv), step: 'interview_time' }, 'บันทึกเวลานัด'); setForm(''); }, true, !iv)}</div>}
+            <input className="in-t" placeholder="ลิงก์ Google Meet" value={meet} onChange={e => setMeet(e.target.value)} />
+            {B('บันทึก', () => { act(u, { interview_at: fromLocalInput(iv), interview_join_url: meet, step: 'interview_time' }, 'บันทึกเวลานัด'); setForm(''); }, true, !iv)}</>}
           {form === 'trial' && <>
             <textarea className="in-t" rows={3} value={brief} onChange={e => setBrief(e.target.value)} placeholder="โจทย์ + ลิงก์ฟุตเทจ" />
             <input type="datetime-local" className="in-t" value={due} onChange={e => setDue(e.target.value)} title="กำหนดส่ง" />
             {B('ส่งโจทย์ทาง LINE', () => sendTrial(false), true)}</>}
           {!form && <div className="row w" style={{ gap: 6 }}>
-            {B('✓ ผ่าน · ส่งโจทย์', () => setForm('trial'), true)}
-            {u.interview_at && t0(u.interview_at) < Date.now() && !u.interview_done_at
+            {B('✓ เสร็จสิ้น พร้อมส่งผลงานทดลอง', () => setForm('trial'), true)}
+            {u.interview_at && t0(u.interview_at) < Date.now()
               ? B('ไม่มาตามนัด', () => act(u, { step: 'no_show', notify: NOTIFY.no_show(name) }, 'ส่งลิงก์นัดใหม่', `${name} ไม่มาตามนัด · ส่งลิงก์นัดใหม่ทาง LINE?`))
-              : B(u.interview_at ? 'แก้เวลา' : 'ใส่เวลานัด', () => setForm('time'))}
+              : B(u.interview_at ? 'แก้เวลา / Meet' : 'ใส่เวลานัด', () => setForm('time'))}
             {no()}</div>}</>}
 
-        {u.status === 'trial' && (form === 'trial' ? <>
-            <textarea className="in-t" rows={3} value={brief} onChange={e => setBrief(e.target.value)} />
-            <input type="datetime-local" className="in-t" value={due} onChange={e => setDue(e.target.value)} />
-            {B('ส่งโจทย์ซ้ำ', () => sendTrial(true), true)}</>
-          : <>
-            {u.role === 'editor' && u.trial_submitted_at && <EditorPrice u={u} reload={reload} />}
-            <div className="row w" style={{ gap: 6 }}>
-              {u.trial_submitted_at
-                ? B('✓ ผ่าน · เสนอราคา', () => move(u, 'offer', 'ส่งข้อเสนอราคา', {}, `ส่งข้อเสนอ ${u.rate?.toLocaleString('th-TH')} บาท/ชิ้น ให้ ${name}?`), true, !u.rate)
-                : B('ส่งโจทย์ซ้ำ', () => setForm('trial'))}
-              {no()}</div></>)}
+        {u.status === 'trial' && <div className="row w" style={{ gap: 6 }}>
+          {B('✓ อนุมัติ', () => move(u, 'offer', 'อนุมัติผลงานทดลอง', {}, `อนุมัติผลงานทดลองของ ${name} และแจ้งทาง LINE?`), true)}
+          {no('ปฏิเสธ')}</div>}
 
         {u.status === 'offer' && <>
-          {u.offer_answer === 'talk' && <EditorPrice u={u} reload={reload} />}
+          {(!u.offer_sent_at || u.offer_answer === 'talk') ? <>
+            <textarea className="in-t" rows={3} value={scope} onChange={e => setScope(e.target.value)} placeholder="Workscope เช่น ตัดคลิปสั้น 15–60 วิ, 4 คลิป/สัปดาห์, ส่งภายใน 48 ชม." />
+            <input className="in-t" inputMode="numeric" value={rate} onChange={e => setRate(e.target.value.replace(/\D/g, ''))} placeholder="เรทราคา (บาท/ชิ้น)" />
+            {B(u.offer_sent_at ? 'ส่งรายละเอียดใหม่' : 'ส่งทาง LINE', () => act(u, { step: u.offer_sent_at ? 'offer_resend' : 'offer_send', offer_scope: scope, rate: Number(rate), notify: NOTIFY.offer_send(name) }, 'ส่งรายละเอียดงาน', `ส่ง Workscope + เรท ${Number(rate).toLocaleString('th-TH')} บาท/ชิ้น ให้ ${name}?`), true, !scope.trim() || !rate)}
+          </> : <span className="mut" style={{ fontSize: 11 }}>ส่งแล้ว {fmt(u.offer_sent_at)} · {u.rate?.toLocaleString('th-TH')} บาท/ชิ้น</span>}
           <div className="row w" style={{ gap: 6 }}>
-            {u.offer_answer === 'talk' && B('ส่งราคาใหม่', () => act(u, { step: 'offer_resend', notify: NOTIFY.offer(name, u.role) }, 'ส่งข้อเสนอใหม่'), true, !u.rate)}
-            {B('ตกลงแล้ว', () => move(u, 'onboarding', 'ตกลงราคา · ส่งเอกสาร', {}, `ยืนยันแทนว่า ${name} ตกลงราคาแล้ว และส่งเอกสาร?`))}
+            {u.offer_sent_at && B('ตกลงแล้ว', () => move(u, 'onboarding', 'ตกลงรายละเอียดงาน · ส่งเอกสาร', {}, `ยืนยันแทนว่า ${name} ตกลงแล้ว และส่งเอกสาร?`))}
             {no('ยกเลิก')}</div></>}
 
         {u.status === 'onboarding' && <div className="row w" style={{ gap: 6 }}>
-          {B('✓ ยืนยันตัวตน', () => move(u, 'approved', 'ยืนยันตัวตน · ส่งการ์ดต้อนรับ', {}, `เอกสารของ ${name} ครบ ยืนยันตัวตน และส่งการ์ดต้อนรับ?`), true)}
+          {B('✓ ยืนยันตัวตน · เสร็จสิ้น', () => move(u, 'approved', 'ยืนยันตัวตน · ส่งการ์ดต้อนรับ', {}, `เอกสารของ ${name} ครบ ยืนยันตัวตน และส่งการ์ดต้อนรับ?`), true)}
           {B('ขอเอกสารเพิ่ม', () => act(u, { step: 'docs_more', notify: NOTIFY.docs_more(name) }, 'ขอเอกสารเพิ่ม', `ขอเอกสารเพิ่มจาก ${name}?`))}</div>}
 
         {u.status === 'approved' && <div className="row w" style={{ gap: 6 }}>

@@ -229,7 +229,7 @@ export const EDITOR_TYPE_TH: Record<string, string> = {
 
 /** Extra details some steps carry (trial brief, offer price, welcome links). */
 export type StepExtra = {
-  trialBrief?: string; trialDue?: string | null; rate?: number | null;
+  trialBrief?: string; trialDue?: string | null; rate?: number | null; scope?: string;
   links?: { tutorial?: string; policy?: string; clickup?: string; call?: string };
 };
 const dueTh = (s?: string | null) => s ? new Date(s).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' }) : '';
@@ -245,15 +245,16 @@ export function resultCard(status: string, role: string | null, message: string,
       'ส่งลิงก์ผลงานทดลอง (Google Drive / YouTube) ในแชทนี้ แล้วพิมพ์ "เสร็จสิ้น" ค่ะ'
     ].filter(Boolean), link ? [{ label: 'เปิดโจทย์/ฟุตเทจ', uri: link, primary: true }] : [], 'HOOSE · ผลงานทดลอง');
   }
-  if (status === 'offer') return card('ผ่านผลงานทดลอง · ข้อเสนอราคา', 'ผ่านผลงานทดลองแล้ว 🎉', [
+  if (status === 'offer') return card('รายละเอียดงานและเรทราคา', 'รายละเอียดงานและเรทราคา', [
     message,
     ...typeLine,
-    x.rate ? `ราคาที่ทีมเสนอ: ${x.rate.toLocaleString('th-TH')} บาท / ชิ้นงาน` : '',
-    'กรุณากด "ยอมรับราคา" เพื่อไปขั้นถัดไป หรือ "ขอคุยเพิ่ม" หากต้องการคุยกับทีมค่ะ'
+    x.scope ? 'ขอบเขตงาน: ' + x.scope.slice(0, 500) : '',
+    x.rate ? `เรทราคา: ${x.rate.toLocaleString('th-TH')} บาท / ชิ้นงาน` : '',
+    'กรุณากด "ตกลง" เพื่อไปขั้นถัดไป หรือ "ขอคุยเพิ่ม" หากต้องการคุยกับทีมค่ะ'
   ].filter(Boolean), [
-    { label: '✓ ยอมรับราคา', data: 'action=offer&a=yes', display: 'ยอมรับราคาค่ะ/ครับ', primary: true },
-    { label: 'ขอคุยเพิ่ม', data: 'action=offer&a=talk', display: 'ขอคุยเรื่องราคาเพิ่มค่ะ/ครับ' }
-  ], 'HOOSE · ข้อเสนอราคา');
+    { label: '✓ ตกลง', data: 'action=offer&a=yes', display: 'ตกลงรายละเอียดงานค่ะ/ครับ', primary: true },
+    { label: 'ขอคุยเพิ่ม', data: 'action=offer&a=talk', display: 'ขอคุยรายละเอียดเพิ่มค่ะ/ครับ' }
+  ], 'HOOSE · รายละเอียดงาน');
   if (status === 'interview') return card('ผ่านการพิจารณาผลงาน · นัดสัมภาษณ์ พูดคุยกับทีม', 'ผ่านการพิจารณาผลงาน', [message, ...typeLine, 'กรุณากดปุ่มด้านล่างเพื่อเลือกเวลานัดสัมภาษณ์ พูดคุย แล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ'],
     [{ label: 'เลือกเวลานัดสัมภาษณ์', uri: interviewUrl || MEETING_URL, primary: true }]);
   if (status === 'onboarding') return card('ข้อมูลส่วนตัว เอกสาร และยืนยันตัวตน', 'ข้อมูลส่วนตัว + เอกสาร', [
@@ -285,13 +286,14 @@ export function resultCard(status: string, role: string | null, message: string,
   return null;
 }
 
-/** 1 hour before the interview (from the Calendly time). */
-export function interviewReminderCard(name: string, at: string, url = ''): LineMessage {
-  return card('อีก 1 ชั่วโมงถึงเวลานัดสัมภาษณ์', 'อีก 1 ชั่วโมงถึงเวลานัดสัมภาษณ์ค่ะ', [
+/** 1 hour before the interview: a plain text message with the Google Meet link. */
+export function interviewReminderText(name: string, at: string, joinUrl = '') {
+  return [
+    `อีก 1 ชั่วโมงถึงเวลานัดสัมภาษณ์ค่ะ`,
     `คุณ${name} · ${dueTh(at)}`,
-    'กรุณาเตรียมตัวและเข้าลิงก์ประชุมตามที่ได้รับในอีเมลจาก Calendly ตรงเวลานะคะ',
-    'หากไม่สะดวก กรุณาเลื่อนนัดผ่านอีเมลจาก Calendly หรือพิมพ์แจ้งในแชทนี้ค่ะ'
-  ], url ? [{ label: 'เลื่อน / ดูนัดหมาย', uri: url }] : [], 'HOOSE · แจ้งเตือนนัดสัมภาษณ์');
+    joinUrl ? `ลิงก์ Google Meet: ${joinUrl}` : 'ลิงก์ประชุมอยู่ในอีเมลยืนยันนัดจาก Calendly ค่ะ',
+    'หากไม่สะดวก กรุณาพิมพ์แจ้งในแชทนี้ค่ะ'
+  ].join('\n');
 }
 
 /** After the app account is linked. */

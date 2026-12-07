@@ -4,7 +4,7 @@ import { getSetting, setSetting } from '@/lib/settings';
 import { mailConfigured, sendMail } from '@/lib/mail';
 import { push, text } from '@/lib/line';
 import { formRows, nameKey, type FormRow } from '@/lib/gform';
-import { SITE, interviewReminderCard } from '@/lib/line-cards';
+import { SITE, interviewReminderText } from '@/lib/line-cards';
 import { calendlyConfigured, logEvent, syncCalendly } from '@/lib/recruit-server';
 import { alerts, JOURNEY, subStep, type RU } from '@/lib/recruit';
 
@@ -81,7 +81,7 @@ function reAsk(u: U, name: string, lastBot = '', formSeen: boolean | null = null
   }
   if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดสัมภาษณ์" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   if (u.status === 'trial' && u.trial_sent_at && !u.trial_submitted_at) return `กรุณาส่งลิงก์ผลงานทดลองในแชทนี้ เมื่อส่งครบแล้วกรุณาพิมพ์ "เสร็จสิ้น" ค่ะ`;
-  if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer) return `กรุณากด "ยอมรับราคา" หรือ "ขอคุยเพิ่ม" ในการ์ดข้อเสนอราคาด้านบนค่ะ`;
+  if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer) return `กรุณากด "ตกลง" หรือ "ขอคุยเพิ่ม" ในการ์ดรายละเอียดงานด้านบนค่ะ`;
   if (u.status === 'onboarding' && !u.docs_submitted_at) return `กรุณาอ่านและเซ็นเอกสาร กรอกแบบฟอร์มข้อมูลส่วนตัว เมื่อเสร็จแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   if (u.status === 'approved' && !u.profile_id) return `กรุณากดปุ่ม "สร้างบัญชี / เข้าสู่ระบบ HOOSE" ในการ์ดด้านบน เมื่อเสร็จแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   return '';
@@ -227,7 +227,7 @@ async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Prom
   return n;
 }
 
-const RU_COLS = 'line_user_id, display_name, full_name, role, status, following, applied_at, status_changed_at, interview_booked_at, interview_at, interview_done_at, interview_reminded_at, interview_url, trial_sent_at, trial_due_at, trial_submitted_at, trial_reminded_at, offer_sent_at, offer_answer, docs_sent_at, docs_submitted_at, docs_verified_at, profile_id, clickup_joined_at';
+const RU_COLS = 'line_user_id, display_name, full_name, role, status, following, applied_at, status_changed_at, interview_booked_at, interview_at, interview_done_at, interview_reminded_at, interview_url, interview_join_url, trial_sent_at, trial_due_at, trial_submitted_at, trial_reminded_at, offer_sent_at, offer_answer, docs_sent_at, docs_submitted_at, docs_verified_at, profile_id, clickup_joined_at';
 
 /**
  * Journey timers (every minute): Calendly sync (every 5 min), LINE reminder 1 h before the interview,
@@ -247,9 +247,10 @@ async function journeyTick(db: ReturnType<typeof sbAdmin>, now: number) {
       if (u.status === 'interview' && u.interview_at && !u.interview_reminded_at && u.following) {
         const left = +new Date(u.interview_at) - now;
         if (left > 0 && left <= 60 * MIN) {
-          await push(u.line_user_id, [interviewReminderCard(name, u.interview_at)]);
+          const body = interviewReminderText(name, u.interview_at, u.interview_join_url || '');
+          await push(u.line_user_id, [text(body)]);
           await db.from('line_users').update({ interview_reminded_at: new Date(now).toISOString() }).eq('line_user_id', u.line_user_id);
-          await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: '[แจ้งเตือน] อีก 1 ชั่วโมงถึงเวลานัดสัมภาษณ์' });
+          await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: body });
           await logEvent(db, u.line_user_id, 'แจ้งเตือนใน LINE 1 ชม.ก่อนสัมภาษณ์');
           res.interviewReminders++;
         }

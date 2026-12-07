@@ -8,10 +8,10 @@ import { formRows, rowPatch } from '@/lib/gform';
 import { logEvent, recruitLinks } from '@/lib/recruit-server';
 import { sbServer } from '@/lib/supabase/server';
 
-const STAGE_TH: Record<string, string> = { applied: 'ตรวจผลงาน', interview: 'อนุมัติผลงาน → สัมภาษณ์', trial: 'ผ่านสัมภาษณ์ → ส่งโจทย์ทดลอง', offer: 'ผ่านผลงานทดลอง → เสนอราคา',
-  onboarding: 'ยอมรับราคา → ส่งเอกสาร', approved: 'ยืนยันตัวตนแล้ว → ยินดีต้อนรับ', active: 'เข้า ClickUp แล้ว → พร้อมรับงาน', rejected: 'ไม่ผ่าน', blocked: 'บล็อก' };
+const STAGE_TH: Record<string, string> = { applied: 'ตรวจผลงาน', interview: 'อนุมัติผลงาน → สัมภาษณ์', trial: 'สัมภาษณ์เสร็จสิ้น → ส่งผลงานทดลอง', offer: 'อนุมัติผลงานทดลอง → ตกลงรายละเอียดงาน',
+  onboarding: 'ตกลงรายละเอียดงาน → ส่งเอกสาร', approved: 'ยืนยันตัวตนแล้ว → เสร็จสิ้น (ยินดีต้อนรับ)', active: 'เข้า ClickUp แล้ว → พร้อมรับงาน', rejected: 'ไม่ผ่าน', blocked: 'บล็อก' };
 const STEP_TH: Record<string, string> = { interview_time: 'บันทึกเวลานัดสัมภาษณ์', interview_done: 'ยืนยัน: สัมภาษณ์แล้ว', no_show: 'ไม่มาตามนัด · ส่งลิงก์นัดใหม่',
-  trial_resend: 'ส่งโจทย์ทดลองซ้ำ', offer_resend: 'ส่งข้อเสนอราคาใหม่', docs_more: 'ขอเอกสารเพิ่ม', welcome_resend: 'ส่งการ์ดยินดีต้อนรับซ้ำ' };
+  trial_resend: 'ส่งโจทย์ทดลองซ้ำ', offer_send: 'ส่งรายละเอียดงาน + เรทราคา', offer_resend: 'ส่งรายละเอียดงานใหม่', move: 'ย้ายขั้น (ลากการ์ด)', docs_more: 'ขอเอกสารเพิ่ม', welcome_resend: 'ส่งการ์ดยินดีต้อนรับซ้ำ' };
 
 // Admin · one applicant: profile + chat history (GET), change status / note and optionally message them on LINE (PATCH).
 export const dynamic = 'force-dynamic';
@@ -30,7 +30,7 @@ export async function GET(_: Request, { params }: { params: { id: string } }) {
 
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   if (!(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const b = await req.json().catch(() => ({})) as { step?: string; interview_at?: string | null; trial_brief?: string; trial_due_at?: string | null; status?: string; note?: string; notify?: string; memory?: string; resolve?: boolean; interview_url?: string; clickup_user_id?: number | null; form_ts?: number; form_keep?: boolean; editor_type?: string | null; rate?: number | null; bank_name?: string; bank_account?: string; bot_paused?: boolean };
+  const b = await req.json().catch(() => ({})) as { step?: string; interview_at?: string | null; interview_join_url?: string; offer_scope?: string; trial_brief?: string; trial_due_at?: string | null; status?: string; note?: string; notify?: string; memory?: string; resolve?: boolean; interview_url?: string; clickup_user_id?: number | null; form_ts?: number; form_keep?: boolean; editor_type?: string | null; rate?: number | null; bank_name?: string; bank_account?: string; bot_paused?: boolean };
   const patch: Record<string, unknown> = {};
   if (b.status !== undefined) {
     if (!(STATUSES as readonly string[]).includes(b.status)) return NextResponse.json({ error: 'bad status' }, { status: 400 });
@@ -65,7 +65,14 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     patch.trial_sent_at = nowIso; patch.trial_submitted_at = null; patch.trial_reminded_at = null;
     if (b.status === 'trial') patch.interview_done_at = nowIso;
   }
-  if (b.status === 'offer' || b.step === 'offer_resend') { patch.offer_sent_at = nowIso; patch.offer_answer = null; patch.offer_answered_at = null; }
+  if (b.status === 'offer') { patch.offer_sent_at = null; patch.offer_answer = null; patch.offer_answered_at = null; }
+  if (b.step === 'offer_send' || b.step === 'offer_resend') { patch.offer_sent_at = nowIso; patch.offer_answer = null; patch.offer_answered_at = null; }
+  if (typeof b.offer_scope === 'string') patch.offer_scope = b.offer_scope.trim().slice(0, 2000);
+  if (typeof b.interview_join_url === 'string') {
+    const j = b.interview_join_url.trim();
+    if (j && !/^https:\/\/\S+$/.test(j)) return NextResponse.json({ error: 'ลิงก์ Meet ต้องขึ้นต้นด้วย https://' }, { status: 400 });
+    patch.interview_join_url = j || null;
+  }
   if (b.status === 'onboarding') { patch.docs_sent_at = nowIso; patch.docs_submitted_at = null; patch.docs_verified_at = null; }
   if (b.step === 'docs_more') patch.docs_submitted_at = null;
   if (b.status === 'approved') { patch.docs_verified_at = nowIso; patch.welcome_sent_at = nowIso; }
@@ -91,11 +98,15 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     patch.bank_account = acc;
   }
   const db = sbAdmin();
-  if (b.status === 'offer' || b.step === 'offer_resend') {
-    const { data: cur } = await db.from('line_users').select('rate').eq('line_user_id', params.id).single();
-    if (!(b.rate ?? cur?.rate)) return NextResponse.json({ error: 'กรุณาใส่ราคาที่ทีมประเมินก่อนส่งข้อเสนอ' }, { status: 400 });
+  if (b.step === 'offer_send' || b.step === 'offer_resend') {
+    const { data: cur } = await db.from('line_users').select('rate, offer_scope').eq('line_user_id', params.id).single();
+    if (!(b.rate ?? cur?.rate)) return NextResponse.json({ error: 'กรุณาใส่เรทราคาก่อนส่ง' }, { status: 400 });
+    if (!((b.offer_scope ?? cur?.offer_scope) || '').trim()) return NextResponse.json({ error: 'กรุณาใส่ Workscope ก่อนส่ง' }, { status: 400 });
   }
-  if (b.status === 'trial' && !(b.trial_brief || '').trim()) return NextResponse.json({ error: 'กรุณาใส่โจทย์งานทดลอง' }, { status: 400 });
+  if (b.status === 'trial' && !(b.trial_brief || '').trim()) {
+    const { data: cur } = await db.from('line_users').select('trial_brief').eq('line_user_id', params.id).single();
+    if (!(cur?.trial_brief || '').trim()) return NextResponse.json({ error: 'กรุณาใส่โจทย์งานทดลอง' }, { status: 400 });
+  }
   // Attach a Google Form response to this person (when it wasn't matched automatically).
   if (b.form_ts) {
     const row = (await formRows(db)).rows.find(r => r.ts === Number(b.form_ts));
@@ -126,13 +137,14 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   const msg = (b.notify || '').trim().slice(0, 2000);
   if (msg) {
     try {
-      const { data: u } = await db.from('line_users').select('role, status, survey_done_at, interview_url, profile_id, editor_type, rate, trial_brief, trial_due_at').eq('line_user_id', params.id).single();
+      const { data: u } = await db.from('line_users').select('role, status, survey_done_at, interview_url, profile_id, editor_type, rate, trial_brief, trial_due_at, offer_scope').eq('line_user_id', params.id).single();
       // Which card goes with this move: the new stage's card, or the current stage's card for a resend step.
-      const cardStatus = b.status || ({ no_show: 'interview', trial_resend: 'trial', offer_resend: 'offer', docs_more: 'onboarding', welcome_resend: 'approved' } as Record<string, string>)[b.step || ''] || '';
+      // Entering stage 4 is only a "passed" text; the work-scope card goes with offer_send.
+      const cardStatus = (b.status === 'offer' ? '' : b.status) || ({ no_show: 'interview', trial_resend: 'trial', offer_send: 'offer', offer_resend: 'offer', docs_more: 'onboarding', welcome_resend: 'approved' } as Record<string, string>)[b.step || ''] || '';
       const docs = cardStatus === 'onboarding' ? await docLinks(db, u?.role ?? null) : [];
       const links = cardStatus === 'approved' ? await recruitLinks(db) : undefined;
       const cardMsg = cardStatus ? resultCard(cardStatus, u?.role ?? null, msg, u?.interview_url || '', signLink(params.id), docs, u?.editor_type ?? null,
-        { trialBrief: u?.trial_brief || '', trialDue: u?.trial_due_at, rate: u?.rate, links }) : null;
+        { trialBrief: u?.trial_brief || '', trialDue: u?.trial_due_at, rate: u?.rate, scope: u?.offer_scope || '', links }) : null;
       await push(params.id, [withQuickMenu(cardMsg || text(msg), { role: u?.role ?? null, status: u?.status || '', profile_id: u?.profile_id ?? null, survey_done_at: u?.survey_done_at })]); sent = true;
       await db.from('line_messages').insert({ line_user_id: params.id, role: 'assistant', content: `[แอดมิน] ${msg}` });
     } catch (e) { sendError = (e as Error).message; }

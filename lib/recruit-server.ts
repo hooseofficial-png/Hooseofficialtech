@@ -26,7 +26,7 @@ export async function recruitLinks(db: SupabaseClient): Promise<RecruitLinks> {
 /** The token as saved in Vercel (either spelling). */
 const calToken = () => process.env.CALENDLY_TOKEN || process.env.Calendly_Token || process.env.CALENDLY_API_TOKEN || '';
 export const calendlyConfigured = () => !!calToken();
-type CalEvent = { uri: string; start_time: string; status: string };
+type CalEvent = { uri: string; start_time: string; status: string; location?: { join_url?: string; location?: string } | null };
 type Invitee = { email: string; name: string; status: string };
 
 async function cal<T>(path: string): Promise<T> {
@@ -45,7 +45,7 @@ const nameKey = (x: string) => (x || '').toLowerCase().replace(/^\s*(นาง�
 export async function syncCalendly(db: SupabaseClient): Promise<{ updated: number; error?: string }> {
   if (!calendlyConfigured()) return { updated: 0, error: 'not configured' };
   try {
-    const { data: people } = await db.from('line_users').select('line_user_id, email, full_name, interview_at, interview_event, interview_booked_at')
+    const { data: people } = await db.from('line_users').select('line_user_id, email, full_name, interview_at, interview_event, interview_join_url, interview_booked_at')
       .eq('status', 'interview');
     if (!people?.length) return { updated: 0 };
     const me = await cal<{ resource: { current_organization: string } }>('/users/me');
@@ -68,8 +68,10 @@ export async function syncCalendly(db: SupabaseClient): Promise<{ updated: numbe
         // Upcoming meeting wins; a past one only fills an empty time.
         if (+new Date(ev.start_time) < Date.now() - 3 * 3600e3 && p.interview_at) continue;
         seen.add(p.line_user_id);
-        if (p.interview_event === ev.uri && p.interview_at && +new Date(p.interview_at) === +new Date(ev.start_time)) continue;
-        await db.from('line_users').update({ interview_at: ev.start_time, interview_event: ev.uri, interview_booked_at: p.interview_booked_at || new Date().toISOString(), interview_reminded_at: null })
+        const join = ev.location?.join_url || (/^https?:/.test(ev.location?.location || '') ? ev.location!.location! : '');
+        if (p.interview_event === ev.uri && p.interview_at && +new Date(p.interview_at) === +new Date(ev.start_time) && (!join || p.interview_join_url === join)) continue;
+        await db.from('line_users').update({ interview_at: ev.start_time, interview_event: ev.uri, interview_join_url: join || null, interview_booked_at: p.interview_booked_at || new Date().toISOString(),
+          ...(p.interview_event === ev.uri && +new Date(p.interview_at || 0) === +new Date(ev.start_time) ? {} : { interview_reminded_at: null }) })
           .eq('line_user_id', p.line_user_id);
         await logEvent(db, p.line_user_id, 'นัดสัมภาษณ์ใน Calendly', new Date(ev.start_time).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' }), 'Calendly', 'candidate');
         updated++;

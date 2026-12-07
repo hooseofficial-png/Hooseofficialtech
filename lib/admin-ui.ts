@@ -1,8 +1,8 @@
 // Labels shared by the admin pages (client safe).
 export const ROLE_TH: Record<string, string> = { editor: 'นักตัดต่อ', crew: 'ทีมโปรดักชัน', manager: 'PM / Producer' };
 export const STATUS_TH: Record<string, string> = {
-  new: 'ใหม่', applying: 'กำลังสมัคร', applied: 'ส่งใบสมัคร', interview: 'สัมภาษณ์', trial: 'ผลงานทดลอง', offer: 'ตกลงราคา',
-  onboarding: 'เอกสาร + ยืนยันตัวตน', approved: 'ยินดีต้อนรับ + ClickUp', rejected: 'ไม่ผ่าน', active: 'ทีมงาน', blocked: 'บล็อก'
+  new: 'ใหม่', applying: 'กำลังสมัคร', applied: 'ส่งใบสมัคร', interview: 'สัมภาษณ์', trial: 'ผลงานทดลอง', offer: 'ตกลงรายละเอียดงาน',
+  onboarding: 'เอกสาร + ยืนยันตัวตน', approved: 'เสร็จสิ้น · ยินดีต้อนรับ', rejected: 'ไม่ผ่าน', active: 'ทีมงาน', blocked: 'บล็อก'
 };
 /** chip class per status: blue = needs action / positive, ink = done, outline = closed. */
 export const STATUS_CHIP: Record<string, string> = {
@@ -11,9 +11,10 @@ export const STATUS_CHIP: Record<string, string> = {
 /** Default LINE message per status (editable before sending). It goes out inside a Flex card with the right button. */
 export const NOTIFY: Record<string, (name: string, role?: string | null) => string> = {
   interview: n => `คุณ${n} ผ่านการพิจารณาผลงานแล้วค่ะ ทีม HOOSE ขอนัดสัมภาษณ์ พูดคุย 30 นาที`,
-  trial: n => `คุณ${n} ผ่านการสัมภาษณ์แล้วค่ะ 🎉 ขั้นต่อไปคือผลงานทดลอง`,
-  offer: n => `คุณ${n} ผ่านผลงานทดลองแล้วค่ะ ทีม HOOSE ขอเสนอราคาค่าตัดต่อดังนี้`,
-  onboarding: n => `ขอบคุณคุณ${n} ที่ตอบรับข้อเสนอค่ะ ขั้นต่อไปคือส่งข้อมูลส่วนตัวและเอกสาร`,
+  trial: n => `ขอบคุณคุณ${n} ที่สละเวลาสัมภาษณ์กับทีม HOOSE ค่ะ ขั้นต่อไปคือผลงานทดลอง`,
+  offer: n => `คุณ${n} ผ่านผลงานทดลองแล้วค่ะ 🎉 ทีม HOOSE จะส่งรายละเอียดงานและเรทราคาให้ในแชทนี้ค่ะ`,
+  offer_send: n => `รายละเอียดงานสำหรับคุณ${n} ค่ะ`,
+  onboarding: n => `ขอบคุณคุณ${n} ที่ตกลงรายละเอียดงานค่ะ ขั้นต่อไปคือส่งข้อมูลส่วนตัวและเอกสาร`,
   approved: n => `เอกสารของคุณ${n} ผ่านการอนุมัติเรียบร้อยแล้วค่ะ ขอแสดงความยินดีที่ได้เข้าร่วมทีมตัดต่อของ HOOSE`,
   no_show: n => `คุณ${n} ทีม HOOSE ยังไม่ได้พบคุณตามเวลานัดค่ะ กรุณาเลือกเวลานัดสัมภาษณ์ใหม่จากปุ่มด้านล่าง`,
   docs_more: n => `คุณ${n} ทีมตรวจเอกสารแล้ว ยังขาดข้อมูลบางส่วนค่ะ กรุณาตรวจสอบเอกสารและแบบฟอร์มอีกครั้ง เสร็จแล้วพิมพ์ "เสร็จสิ้น"`,
