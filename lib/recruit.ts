@@ -28,24 +28,24 @@ const ago = (s?: string | null) => (s ? Date.now() - t(s) : 0);
 /** Where the person is inside their stage: the sub-step, shown on the card and the person page. */
 export function subStep(u: RU): string {
   switch (u.status) {
-    case 'applied': return 'รอทีมตรวจผลงาน';
+    case 'applied': return 'รอตรวจผลงาน';
     case 'interview':
-      if (u.interview_done_at) return 'สัมภาษณ์แล้ว · รอส่งโจทย์ทดลอง';
-      if (u.interview_at) return t(u.interview_at) > Date.now() ? 'นัดแล้ว · รอวันสัมภาษณ์' : 'ถึงเวลานัดแล้ว · รอทีมยืนยันผล';
-      return u.interview_booked_at ? 'ผู้สมัครแจ้งว่านัดแล้ว · ยังไม่พบเวลาใน Calendly' : 'รอผู้สมัครเลือกเวลานัด';
+      if (u.interview_done_at) return 'สัมภาษณ์แล้ว';
+      if (u.interview_at) return t(u.interview_at) > Date.now() ? 'นัดแล้ว' : 'ถึงเวลานัด · รอผล';
+      return u.interview_booked_at ? 'แจ้งว่านัดแล้ว (ไม่มีเวลา)' : 'ยังไม่นัด';
     case 'trial':
-      if (!u.trial_sent_at) return 'รอทีมส่งโจทย์ทดลอง';
-      return u.trial_submitted_at ? 'ส่งงานทดลองแล้ว · รอทีมตรวจ' : 'รอผู้สมัครส่งงานทดลอง';
+      if (!u.trial_sent_at) return 'รอส่งโจทย์';
+      return u.trial_submitted_at ? 'ส่งงานแล้ว · รอตรวจ' : 'รอผู้สมัครส่งงาน';
     case 'offer':
-      if (!u.offer_sent_at) return 'รอทีมประเมินราคาและส่งข้อเสนอ';
-      return u.offer_answer === 'talk' ? 'ผู้สมัครขอคุยเรื่องราคา' : 'รอผู้สมัครตอบรับราคา';
+      if (!u.offer_sent_at) return 'รอส่งข้อเสนอ';
+      return u.offer_answer === 'talk' ? 'ขอคุยเรื่องราคา' : 'รอตอบรับราคา';
     case 'onboarding':
-      if (u.docs_verified_at) return 'ยืนยันตัวตนแล้ว';
-      return u.docs_submitted_at ? 'ส่งเอกสารแล้ว · รอทีมตรวจ/ยืนยันตัวตน' : 'รอผู้สมัครส่งข้อมูลและเอกสาร';
+      if (u.docs_verified_at) return 'ยืนยันแล้ว';
+      return u.docs_submitted_at ? 'ส่งเอกสารแล้ว · รอตรวจ' : 'รอผู้สมัครส่งเอกสาร';
     case 'approved':
-      if (!u.profile_id) return 'รอผู้สมัครสร้างบัญชี HOOSE';
-      return u.clickup_joined_at ? 'เข้า ClickUp แล้ว' : 'มีบัญชีแล้ว · รอทีมเพิ่มเข้า ClickUp Workspace';
-    case 'active': return 'พร้อมรับงานจริง';
+      if (!u.profile_id) return 'รอสร้างบัญชี';
+      return u.clickup_joined_at ? 'เข้า ClickUp แล้ว' : 'มีบัญชีแล้ว · รอเพิ่มเข้า ClickUp';
+    case 'active': return 'พร้อมรับงาน';
     default: return '';
   }
 }
@@ -63,38 +63,24 @@ export function teamTurn(u: RU): boolean {
   }
 }
 
-/** "กันหลวม": things waiting too long. level 'red' = overdue for the team or a broken step, 'amber' = watch. */
+/** "กันหลวม": only what is waiting on the TEAM too long (the bot already nudges the applicant for their own steps). */
 export function alerts(u: RU): { level: 'red' | 'amber'; text: string }[] {
   const out: { level: 'red' | 'amber'; text: string }[] = [];
   const since = u.status === 'applied' ? u.applied_at || u.status_changed_at : u.status_changed_at;
+  const late = (text: string) => out.push({ level: 'red', text });
   switch (u.status) {
-    case 'applied':
-      if (ago(since) > 2 * D) out.push({ level: 'red', text: 'รอตรวจผลงานเกิน 2 วัน' });
-      break;
-    case 'interview':
-      if (!u.interview_at && !u.interview_booked_at && ago(since) > 2 * D) out.push({ level: 'amber', text: 'ยังไม่นัดเวลาเกิน 2 วัน' });
-      if (u.interview_booked_at && !u.interview_at && ago(u.interview_booked_at) > 3 * H) out.push({ level: 'amber', text: 'แจ้งว่านัดแล้ว แต่ไม่พบใน Calendly · ใส่เวลาเอง' });
-      if (u.interview_at && !u.interview_done_at && Date.now() - t(u.interview_at) > 2 * H) out.push({ level: 'red', text: 'สัมภาษณ์ผ่านไปแล้ว · ยังไม่บันทึกผล' });
-      break;
+    case 'applied': if (ago(since) > 2 * D) late('รอตรวจผลงานเกิน 2 วัน'); break;
+    case 'interview': if (u.interview_at && !u.interview_done_at && Date.now() - t(u.interview_at) > 2 * H) late('สัมภาษณ์แล้ว ยังไม่บันทึกผล'); break;
     case 'trial':
-      if (!u.trial_sent_at && ago(since) > D) out.push({ level: 'red', text: 'ยังไม่ส่งโจทย์ทดลองเกิน 1 วัน' });
-      if (u.trial_sent_at && !u.trial_submitted_at && u.trial_due_at && Date.now() > t(u.trial_due_at)) out.push({ level: 'red', text: 'เลยกำหนดส่งงานทดลอง' });
-      if (u.trial_submitted_at && ago(u.trial_submitted_at) > 2 * D) out.push({ level: 'red', text: 'รอตรวจงานทดลองเกิน 2 วัน' });
+      if (!u.trial_sent_at && ago(since) > D) late('ยังไม่ส่งโจทย์ทดลอง');
+      if (u.trial_submitted_at && ago(u.trial_submitted_at) > 2 * D) late('รอตรวจงานทดลองเกิน 2 วัน');
       break;
     case 'offer':
-      if (!u.offer_sent_at && ago(since) > D) out.push({ level: 'red', text: 'ยังไม่ส่งข้อเสนอราคาเกิน 1 วัน' });
-      if (u.offer_sent_at && !u.offer_answer && ago(u.offer_sent_at) > 2 * D) out.push({ level: 'amber', text: 'ผู้สมัครยังไม่ตอบรับราคาเกิน 2 วัน' });
-      if (u.offer_answer === 'talk') out.push({ level: 'red', text: 'ผู้สมัครขอคุยเรื่องราคา' });
+      if (!u.offer_sent_at && ago(since) > D) late('ยังไม่ส่งข้อเสนอราคา');
+      if (u.offer_answer === 'talk') late('ผู้สมัครขอคุยเรื่องราคา');
       break;
-    case 'onboarding':
-      if (!u.docs_submitted_at && ago(u.docs_sent_at || since) > 3 * D) out.push({ level: 'amber', text: 'ยังไม่ส่งเอกสารเกิน 3 วัน' });
-      if (u.docs_submitted_at && !u.docs_verified_at && ago(u.docs_submitted_at) > 3 * D) out.push({ level: 'red', text: 'ตรวจเอกสาร/ยืนยันตัวตนเกิน 3 วัน' });
-      else if (u.docs_submitted_at && !u.docs_verified_at && ago(u.docs_submitted_at) > 2 * D) out.push({ level: 'amber', text: 'ครบ 3 วันพรุ่งนี้ · ตรวจเอกสาร' });
-      break;
-    case 'approved':
-      if (!u.profile_id && ago(since) > 3 * D) out.push({ level: 'amber', text: 'ยังไม่สร้างบัญชี HOOSE เกิน 3 วัน' });
-      if (u.profile_id && !u.clickup_joined_at && ago(since) > D) out.push({ level: 'red', text: 'ยังไม่เพิ่มเข้า ClickUp Workspace' });
-      break;
+    case 'onboarding': if (u.docs_submitted_at && !u.docs_verified_at && ago(u.docs_submitted_at) > 3 * D) late('ตรวจเอกสารเกิน 3 วัน'); break;
+    case 'approved': if (u.profile_id && !u.clickup_joined_at && ago(since) > D) late('ยังไม่เพิ่มเข้า ClickUp'); break;
   }
   return out;
 }
