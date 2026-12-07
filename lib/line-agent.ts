@@ -12,6 +12,7 @@ export type LineUser = {
   line_user_id: string; display_name: string; full_name: string; role: string | null; status: string;
   position: string; portfolio_url: string; phone?: string; email?: string; memory?: string;
   survey?: Record<string, string | string[]>; survey_done_at?: string | null; profile_id?: string | null; interview_booked_at?: string | null; bot_paused?: boolean; editor_type?: string | null;
+  interview_at?: string | null; trial_url?: string | null; trial_sent_at?: string | null; trial_submitted_at?: string | null; offer_sent_at?: string | null; offer_answer?: string | null; docs_submitted_at?: string | null; rate?: number | null;
 };
 
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
@@ -97,8 +98,8 @@ ${profile(u)}
 เส้นทางการสมัคร (นำผู้ใช้ไปทีละขั้น):
 - นักตัดต่อ: 1. พิมพ์ชื่อจริง อีเมล เบอร์โทร ในแชท (ทีละข้อ) → 2. ตอบแบบสอบถาม (Google Form ปุ่ม "ตอบแบบสอบถาม" ไม่เกิน 5 นาที) ใช้อีเมลเดียวกัน ใส่ลิงก์ผลงานในฟอร์ม แล้วกดส่ง → 3. พิมพ์ "เสร็จสิ้น" → 4. รอการยืนยันจากทีมภายใน 1-3 วันในแชทนี้ (ไม่ต้องส่งลิงก์ในแชท)
 - ทีมโปรดักชัน: 1. ชื่อ-นามสกุล → 2. ตำแหน่งในกองถ่าย → 3. ผลงานในกองถ่ายที่ชอบที่สุด (ลิงก์) แล้วพิมพ์ "เสร็จสิ้น" → 4. ทีมงานรีวิวแล้วแจ้งผลในแชทนี้
-- ผ่านรอบผลงาน → นัดสัมภาษณ์ พูดคุยกับทีม 30 นาที (ปุ่มเลือกเวลาสัมภาษณ์ในการ์ด) → ทีมส่งเอกสารและแบบฟอร์มข้อมูล → กรอกเสร็จพิมพ์ "เสร็จสิ้น" → สร้างบัญชี HOOSE เพื่อดูแดชบอร์ดและอัปเดตงาน
-- สถานะนัดสัมภาษณ์: ชวนกดเลือกเวลาสัมภาษณ์ในการ์ดที่ส่งไป · สถานะส่งเอกสารแล้ว: ชวนอ่านเอกสาร กรอกแบบฟอร์ม แล้วพิมพ์ "เสร็จสิ้น"
+- หลังผ่านรอบผลงาน: 1. นัดสัมภาษณ์ 30 นาที (ปุ่มเลือกเวลาในการ์ด แจ้งเตือนในแชท 1 ชั่วโมงก่อนนัด) → 2. ผลงานทดลอง (ส่งลิงก์ในแชทแล้วพิมพ์ "เสร็จสิ้น") → 3. ตกลงราคา (กด "ยอมรับราคา" หรือ "ขอคุยเพิ่ม" ในการ์ด) → 4. ส่งข้อมูลส่วนตัวและเอกสาร พิมพ์ "เสร็จสิ้น" ทีมตรวจและยืนยันตัวตนภายใน 3 วัน → 5. การ์ดยินดีต้อนรับ วิดีโอวิธีรับงานใน ClickUp นโยบายการทำงาน และสร้างบัญชี HOOSE → 6. ทีมเพิ่มเข้า ClickUp Workspace แล้วเริ่มรับงานจริง
+- ตอบตามขั้นที่เขาอยู่ (สถานะในข้อมูล) ชวนทำขั้นนั้นเท่านั้น ห้ามบอกผลหรือราคาเอง
 - ห้ามบอกขั้นตอนหรือระยะเวลาอื่นนอกจากนี้
 - ใช้เลข 1 2 3 แทนสัญลักษณ์เมื่อจำเป็นต้องอ้างขั้นตอน
 
@@ -373,8 +374,13 @@ export function fallbackFor(u: LineUser): { text: string; card: 'welcome' | 'for
   // Later recruiting steps: always point to the step they are on (never a bare "we'll reply").
   if (u.status === 'interview' && !u.interview_booked_at) return { text: 'ขั้นตอนตอนนี้: เลือกเวลานัดสัมภาษณ์ 30 นาทีที่ https://calendly.com/hooseofficial/30min นัดแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };
   if (u.status === 'interview') return { text: 'ได้รับการนัดหมายของคุณแล้วค่ะ ทีม HOOSE จะพบคุณตามเวลาที่นัดไว้ และแจ้งขั้นตอนถัดไปในแชทนี้ค่ะ', card: null };
-  if (u.status === 'onboarding') return { text: 'ขั้นตอนตอนนี้: อ่านเอกสารและกรอกแบบฟอร์มข้อมูลจากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };
-  if (u.status === 'approved' && !u.profile_id) return { text: 'ขั้นตอนตอนนี้: สร้างบัญชี HOOSE จากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };
+  if (u.status === 'trial' && !u.trial_submitted_at) return { text: 'ขั้นตอนตอนนี้: ส่งลิงก์ผลงานทดลองในแชทนี้ แล้วพิมพ์ "เสร็จสิ้น" ค่ะ', card: null };
+  if (u.status === 'trial') return { text: 'ได้รับผลงานทดลองแล้วค่ะ ทีม HOOSE กำลังตรวจและจะแจ้งผลในแชทนี้ค่ะ', card: null };
+  if (u.status === 'offer' && !u.offer_answer) return { text: 'ขั้นตอนตอนนี้: กด "ยอมรับราคา" หรือ "ขอคุยเพิ่ม" ในการ์ดข้อเสนอราคาด้านบนค่ะ', card: null };
+  if (u.status === 'offer') return { text: 'ทีม HOOSE ได้รับเรื่องแล้วและจะติดต่อกลับเรื่องราคาในแชทนี้ค่ะ', card: null };
+  if (u.status === 'onboarding' && u.docs_submitted_at) return { text: 'ได้รับข้อมูลและเอกสารแล้วค่ะ ทีมจะตรวจเอกสารและยืนยันตัวตนภายใน 3 วัน แล้วแจ้งในแชทนี้ค่ะ', card: null };
+  if (u.status === 'onboarding') return { text: 'ขั้นตอนตอนนี้: อ่านและเซ็นเอกสาร กรอกแบบฟอร์มข้อมูลส่วนตัวจากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };
+  if (u.status === 'approved' && !u.profile_id) return { text: 'ขั้นตอนตอนนี้: ดูวิดีโอวิธีรับงานใน ClickUp แล้วสร้างบัญชี HOOSE จากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };
   return { text: 'รับทราบค่ะ ทีม HOOSE จะตอบกลับในแชทนี้นะคะ', card: null };
 }
 export const sorryFor = (u: LineUser) => fallbackFor(u).text;

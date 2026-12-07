@@ -1,3 +1,4 @@
+import { logEvent } from '@/lib/recruit-server';
 import { NextResponse } from 'next/server';
 import { sbAdmin, sbServer } from '@/lib/supabase/server';
 import { push, text, verifyLink } from '@/lib/line';
@@ -43,7 +44,12 @@ export async function POST(req: Request) {
   // (lets them switch to the right account if they first linked another one).
   const first = lu.profile_id !== user.id;
   const now = new Date().toISOString();
-  await db.from('line_users').update({ profile_id: user.id, status: 'active', ...(lu.status !== 'active' ? { status_changed_at: now } : {}) }).eq('line_user_id', lineUserId);
+  // Editors in the welcome step keep 'approved' until the team adds them to the ClickUp workspace (then → active).
+  const waitClickUp = lu.role === 'editor' && lu.status === 'approved';
+  await db.from('line_users').update({ profile_id: user.id,
+    ...(waitClickUp ? { needs_attention: true, attention_note: 'สร้างบัญชี HOOSE แล้ว · รอทีมเพิ่มเข้า ClickUp Workspace', attention_at: now }
+      : { status: 'active', ...(lu.status !== 'active' ? { status_changed_at: now } : {}) }) }).eq('line_user_id', lineUserId);
+  if (first) await logEvent(db, lineUserId, 'สร้างบัญชี HOOSE แล้ว', user.email || '', 'ผู้สมัคร', 'candidate');
   // Fill empty profile fields from the application (never overwrite what the person typed in the app).
   const { data: prof } = await db.from('profiles').select('full_name, phone').eq('id', user.id).maybeSingle();
   const fill: Record<string, string> = {};
@@ -54,10 +60,11 @@ export async function POST(req: Request) {
   if (Object.keys(fill).length) await db.from('profiles').update(fill).eq('id', user.id);
 
   if (first) {
-    const msgs = ACCOUNT_DONE_TEXTS.map(x => text(x));
-    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: lu.role, status: 'active', profile_id: user.id });
+    const texts = waitClickUp ? [ACCOUNT_DONE_TEXTS[0], 'ขั้นสุดท้าย: ทีมจะเพิ่มคุณเข้า ClickUp Workspace และแจ้งในแชทนี้เมื่อพร้อมเริ่มรับงานค่ะ 💙'] : ACCOUNT_DONE_TEXTS;
+    const msgs = texts.map(x => text(x));
+    msgs[msgs.length - 1] = withQuickMenu(msgs[msgs.length - 1], { role: lu.role, status: waitClickUp ? 'approved' : 'active', profile_id: user.id });
     try { await push(lineUserId, msgs); } catch (e) { console.error('link push', (e as Error).message); }
-    await db.from('line_messages').insert({ line_user_id: lineUserId, role: 'assistant', content: ACCOUNT_DONE_TEXTS.join('\n') });
+    await db.from('line_messages').insert({ line_user_id: lineUserId, role: 'assistant', content: texts.join('\n') });
   }
   return NextResponse.json({ ok: true, first, email: user.email, role: lu.role, home: lu.role === 'editor' ? '/editor' : '/' });
 }

@@ -10,7 +10,7 @@ import { text } from '@/lib/line';
 export const runtime = 'nodejs';
 
 const ROLES = ['editor', 'crew'];
-const LATER = ['interview', 'approved', 'active']; // already further along the funnel: keep that status
+const LATER = ['interview', 'trial', 'offer', 'onboarding', 'approved', 'active']; // already further along the funnel: keep that status
 
 const clean = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 

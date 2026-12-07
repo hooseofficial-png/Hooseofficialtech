@@ -3,15 +3,16 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import AdminShell from '@/components/admin/AdminShell';
 import { toast } from '@/lib/ui';
+import { JOURNEY, alerts, subStep, type RU } from '@/lib/recruit';
 import { NOTIFY, ROLE_TH, STATUS_CHIP, STATUS_TH, SURVEY_Q, fmt } from '@/lib/admin-ui';
 import { SURVEY_LABEL } from '@/lib/line-cards';
 
 type U = Record<string, string | number | boolean | null | object> & { line_user_id: string; status: string; note: string; memory: string; needs_attention: boolean; attention_note: string; bot_paused?: boolean };
 type M = { id: number; role: 'user' | 'assistant'; content: string; created_at: string };
-const ACTIONS = ['interview', 'onboarding', 'approved', 'rejected', 'active'];
+const ACTIONS = ['applied', 'interview', 'onboarding', 'approved', 'rejected', 'active'];
 
 export default function LineApplicant({ params }: { params: { id: string } }) {
-  const [u, setU] = useState<U | null>(null); const [msgs, setMsgs] = useState<M[]>([]);
+  const [u, setU] = useState<U | null>(null); const [msgs, setMsgs] = useState<M[]>([]); const [events, setEvents] = useState<Ev[]>([]);
   const [denied, setDenied] = useState(false); const [missing, setMissing] = useState(false);
   const [note, setNote] = useState(''); const [memory, setMemory] = useState('');
   const [pick, setPick] = useState<string | null>(null); const [notify, setNotify] = useState(''); const [send, setSend] = useState(true);
@@ -23,7 +24,7 @@ export default function LineApplicant({ params }: { params: { id: string } }) {
     const r = await fetch(`/api/admin/line/${params.id}`);
     if (r.status === 403 || r.status === 401) { setDenied(true); return; }
     if (r.status === 404) { setMissing(true); return; }
-    const j = await r.json(); setU(j.user); setMsgs(j.messages); setNote(j.user.note || ''); setMemory(j.user.memory || '');
+    const j = await r.json(); setU(j.user); setMsgs(j.messages); setEvents(j.events || []); setNote(j.user.note || ''); setMemory(j.user.memory || '');
     setIv(j.user.interview_url || (typeof window !== 'undefined' ? localStorage.getItem('hoose_iv') || '' : ''));
   }
   useEffect(() => { load(); }, [params.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -89,6 +90,8 @@ export default function LineApplicant({ params }: { params: { id: string } }) {
           {field('เปลี่ยนสถานะล่าสุด', u.status_changed_at ? fmt(String(u.status_changed_at)) : '')}
         </div>
       </section>
+
+      <Journey u={u as unknown as RU} events={events} />
 
       {u.role === 'editor' && <FormAnswers id={params.id} email={String(u.email || '')} onAttach={load} />}
 
@@ -204,4 +207,33 @@ function FormAnswers({ id, email, onAttach }: { id: string; email: string; onAtt
           </div>}
     </section>
   );
+}
+
+type Ev = { id: number; kind: string; label: string; detail: string; actor: string; created_at: string };
+/** Journey progress (1-7), what's overdue, and the timeline of every step (team, applicant, system). */
+function Journey({ u, events }: { u: RU; events: Ev[] }) {
+  const at = JOURNEY.findIndex(j => j.key === u.status);
+  const a = alerts(u);
+  const color: Record<string, string> = { stage: 'var(--blue)', candidate: '#12A150', system: '#8A8AA3', action: 'var(--ink)' };
+  return (
+    <section className="card" style={{ gap: 10 }}>
+      <h2>เส้นทางผู้สมัคร (Employee Journey)</h2>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}>
+        {JOURNEY.map((j, i) => (
+          <div key={j.key} title={j.hint} style={{ textAlign: 'center', fontSize: 11 }}>
+            <div style={{ height: 6, borderRadius: 6, background: u.status === 'rejected' ? '#E5E5EF' : i < at ? 'var(--blue)' : i === at ? 'var(--blue)' : '#E5E5EF', opacity: i === at ? 1 : i < at ? .45 : 1 }} />
+            <span style={{ fontWeight: i === at ? 700 : 400, color: i === at ? 'var(--blue)' : undefined }}>{j.no}. {j.title}</span>
+          </div>))}
+      </div>
+      {at >= 0 && <span className="chip" style={{ alignSelf: 'flex-start' }}>ตอนนี้: {subStep(u)}</span>}
+      {a.map(x => <span key={x.text} style={{ fontSize: 13, fontWeight: 600, color: x.level === 'red' ? '#E5484D' : '#B7791F' }}>⚠ {x.text}</span>)}
+      {events.length > 0 ? <ol style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6, borderLeft: '2px solid #E5E5EF', paddingLeft: 12 }}>
+        {events.map(e => (
+          <li key={e.id} style={{ fontSize: 13 }}>
+            <b style={{ color: color[e.kind] || 'var(--ink)' }}>{e.label}</b>
+            {e.detail && <span className="mut"> · {e.detail.slice(0, 160)}</span>}
+            <div className="mut" style={{ fontSize: 11 }}>{fmt(e.created_at)} · {e.actor}</div>
+          </li>))}
+      </ol> : <span className="mut" style={{ fontSize: 12 }}>ไทม์ไลน์เริ่มบันทึกตั้งแต่ระบบใหม่ (7 ธ.ค.) · ขั้นก่อนหน้านี้ดูได้จากแชทด้านล่าง</span>}
+    </section>);
 }

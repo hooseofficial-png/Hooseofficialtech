@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { logEvent, recruitLinks } from '@/lib/recruit-server';
+import { docLinks } from '@/lib/line-docs';
 import { sbAdmin } from '@/lib/supabase/server';
 import { getProfile, lineConfigured, reply, signLink, splitReply, startLoading, text, verifySignature, type LineMessage } from '@/lib/line';
 import { ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, applyRoleCard, filesCard, nextStepCard, resultCard, staffLoginCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
@@ -28,7 +30,7 @@ type LineEvent = {
 };
 
 const MENU = /^(เมนู|menu|เริ่มใหม่|start)$/i;
-const USER_COLS = 'line_user_id, display_name, full_name, phone, email, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at, bot_paused, editor_type';
+const USER_COLS = 'line_user_id, display_name, full_name, phone, email, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at, bot_paused, editor_type, interview_at, trial_url, trial_sent_at, trial_submitted_at, offer_sent_at, offer_answer, docs_submitted_at, rate';
 const LOGIN = /^(เข้าสู่ระบบ|ล็อกอิน|login|sign ?in|ทีมงาน|ทีมงาน hoose)$/i;
 const APPLY = /^(สมัคร|ใบสมัคร|apply|liff|ฟอร์ม|ฟอร์มสมัคร)$/i;
 const STATUS = /^(สถานะ|สถานะของฉัน|สถานะงาน|status|เช็กสถานะ|เช็คสถานะ)$/i;
@@ -106,6 +108,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     }
     if (q.get('action') === 'oc') await openCallAnswer(db, u, q, ev.replyToken);
     if (q.get('action') === 'ed') await claimEditing(db, u, q.get('c') || '', ev.replyToken);
+    if (q.get('action') === 'offer') await offerAnswer(db, u, q.get('a') || '', ev.replyToken);
     return;
   }
 
@@ -136,31 +139,52 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     if (u.status === 'interview' && (DONE_WORD.test(msg) || BOOKED.test(msg))) {
       const now = new Date().toISOString(); const name = u.full_name || u.display_name || '';
       await db.from('line_users').update({ interview_booked_at: now, needs_attention: true, attention_note: 'แจ้งว่านัดเวลาคุยแล้ว', attention_at: now }).eq('line_user_id', userId);
-      const out = [`รับทราบการนัดหมายของคุณ${name} แล้วค่ะ หลังคุยกับทีม เอกสารและแบบฟอร์มข้อมูลจะส่งมาในแชทนี้ค่ะ`];
+      await logEvent(db, userId, 'ผู้สมัครแจ้งว่านัดเวลาแล้ว', msg, 'ผู้สมัคร', 'candidate');
+      const out = [`รับทราบการนัดหมายของคุณ${name} แล้วค่ะ น้องฮูสจะแจ้งเตือนในแชทนี้ 1 ชั่วโมงก่อนเวลานัด และหลังสัมภาษณ์ทีมจะแจ้งขั้นตอนถัดไปค่ะ`];
       await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg }, { line_user_id: userId, role: 'assistant', content: out.join('\n') }]);
       await reply(ev.replyToken, out.map(t => text(t)));
+      return;
+    }
+    // Trial work: they send the link, then "เสร็จสิ้น" (or both at once).
+    if (u.status === 'trial' && u.trial_sent_at && !u.trial_submitted_at && (URL_RE.test(msg) || DONE_WORD.test(msg))) {
+      const link = msg.match(URL_RE)?.[0] || u.trial_url || '';
+      const now = new Date().toISOString(); const name = u.full_name || u.display_name || '';
+      let out: string;
+      const saysDone = DONE_WORD.test(msg.replace(URL_RE, '').trim());
+      if (link && saysDone) {
+        await db.from('line_users').update({ trial_url: link, trial_submitted_at: now, needs_attention: true, attention_note: 'ส่งผลงานทดลองแล้ว · รอทีมตรวจ', attention_at: now }).eq('line_user_id', userId);
+        await logEvent(db, userId, 'ส่งผลงานทดลองแล้ว', link, 'ผู้สมัคร', 'candidate');
+        out = `ได้รับผลงานทดลองของคุณ${name} เรียบร้อยแล้วค่ะ ทีม HOOSE จะตรวจและแจ้งผลในแชทนี้ค่ะ`;
+      } else if (link) {
+        await db.from('line_users').update({ trial_url: link }).eq('line_user_id', userId);
+        out = 'ได้รับลิงก์แล้วค่ะ หากส่งครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ';
+      } else out = 'กรุณาส่งลิงก์ผลงานทดลอง (Google Drive / YouTube) ในแชทนี้ก่อน แล้วพิมพ์ "เสร็จสิ้น" ค่ะ';
+      await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg }, { line_user_id: userId, role: 'assistant', content: out }]);
+      await reply(ev.replyToken, [text(out)]);
       return;
     }
     // Account step: they say they're done; check the link actually happened.
     if (u.status === 'approved' && DONE_WORD.test(msg)) {
       const name = u.full_name || u.display_name || '';
       const out = u.profile_id
-        ? [resultCard('active', u.role, ACCOUNT_DONE_TEXTS.join(' '))!]
+        ? [u.role === 'editor' ? text(`บัญชี HOOSE ของคุณ${name} พร้อมแล้วค่ะ ขั้นสุดท้าย ทีมจะเพิ่มคุณเข้า ClickUp Workspace และแจ้งในแชทนี้เมื่อพร้อมเริ่มรับงานค่ะ`) : resultCard('active', u.role, ACCOUNT_DONE_TEXTS.join(' '))!]
         : [text(`ยังไม่พบบัญชี HOOSE ที่ผูกกับ LINE ของคุณ${name} ค่ะ กรุณากดปุ่มด้านล่างเพื่อสร้างบัญชีหรือเข้าสู่ระบบ แล้วพิมพ์ "เสร็จสิ้น" อีกครั้งค่ะ`),
-           resultCard('approved', u.role, 'สร้างบัญชี / เข้าสู่ระบบ HOOSE', '', signLink(userId), [], u.editor_type ?? null)!];
+           resultCard('approved', u.role, 'สร้างบัญชี / เข้าสู่ระบบ HOOSE', '', signLink(userId), [], u.editor_type ?? null, { links: await recruitLinks(db) })!];
       await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg }, { line_user_id: userId, role: 'assistant', content: u.profile_id ? '[บัญชีพร้อมแล้ว]' : '[ส่งลิงก์สร้างบัญชีอีกครั้ง]' }]);
       await reply(ev.replyToken, out);
       return;
     }
 
     // Onboarding: documents read + data form sent → "เสร็จสิ้น" → create a HOOSE account.
-    if (u.status === 'onboarding' && FORM_DONE.test(msg)) {
+    // Documents: personal data form + signed documents → "เสร็จสิ้น" → the team checks and verifies identity (within 3 days).
+    if (u.status === 'onboarding' && FORM_DONE.test(msg) && !u.docs_submitted_at) {
       const now = new Date().toISOString();
-      await db.from('line_users').update({ status: 'approved', status_changed_at: now }).eq('line_user_id', userId);
+      await db.from('line_users').update({ docs_submitted_at: now, needs_attention: true, attention_note: 'ส่งเอกสารแล้ว · รอทีมตรวจและยืนยันตัวตน (ภายใน 3 วัน)', attention_at: now }).eq('line_user_id', userId);
+      await logEvent(db, userId, 'ส่งข้อมูลส่วนตัวและเอกสารแล้ว', '', 'ผู้สมัคร', 'candidate');
       const name = u.full_name || u.display_name || '';
-      const c = resultCard('approved', u.role, `ได้รับข้อมูลของคุณ${name} ครบถ้วนแล้วค่ะ`, '', signLink(userId), [], u.editor_type ?? null)!;
-      await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg }, { line_user_id: userId, role: 'assistant', content: '[สร้างบัญชี HOOSE] ส่งลิงก์สร้างบัญชีแล้ว' }]);
-      await reply(ev.replyToken, [c]);
+      const out = `ได้รับข้อมูลและเอกสารของคุณ${name} แล้วค่ะ ทีม HOOSE จะตรวจเอกสารและยืนยันตัวตนภายใน 3 วัน แล้วแจ้งผลในแชทนี้ค่ะ`;
+      await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg }, { line_user_id: userId, role: 'assistant', content: out }]);
+      await reply(ev.replyToken, [text(out)]);
       return;
     }
 
@@ -554,4 +578,27 @@ async function claimEditing(db: ReturnType<typeof sbAdmin>, u: LineUser, callId:
   const r = await claimProject(db, u.line_user_id, callId);
   if (r.taken) { await reply(replyToken, [text('โปรเจกต์นี้มีคนรับไปแล้วค่ะ 🙏 ขอบคุณที่ไวมากนะคะ โปรเจกต์หน้าน้องฮูสจะรีบส่งมาให้เลยค่ะ ✨')]); return; }
   await reply(replyToken, [r.card]);
+}
+
+/** Price offer card: "ยอมรับราคา" → documents step (card sent now) · "ขอคุยเพิ่ม" → the team is flagged. */
+async function offerAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, a: string, replyToken = '') {
+  const name = u.full_name || u.display_name || '';
+  const now = new Date().toISOString();
+  if (u.status !== 'offer' || !u.offer_sent_at) { await reply(replyToken, [text('ข้อเสนอนี้ไม่อยู่ในขั้นตอนปัจจุบันแล้วค่ะ หากมีคำถาม พิมพ์แจ้งทีมได้เลยค่ะ')]); return; }
+  if (a === 'yes') {
+    await db.from('line_users').update({ offer_answer: 'accepted', offer_answered_at: now, status: 'onboarding', status_changed_at: now, docs_sent_at: now, docs_submitted_at: null, docs_verified_at: null }).eq('line_user_id', u.line_user_id);
+    await logEvent(db, u.line_user_id, 'ยอมรับราคา', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
+    await logEvent(db, u.line_user_id, 'ยอมรับราคา → ส่งเอกสาร', 'ส่งการ์ดเอกสารอัตโนมัติ', 'ระบบ', 'stage');
+    const docs = await docLinks(db, u.role);
+    const msg = `ขอบคุณคุณ${name} ที่ตอบรับข้อเสนอค่ะ ขั้นต่อไปคือส่งข้อมูลส่วนตัวและเอกสาร`;
+    const c = resultCard('onboarding', u.role, msg, '', '', docs, u.editor_type ?? null)!;
+    await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: 'ยอมรับราคา' }, { line_user_id: u.line_user_id, role: 'assistant', content: msg }]);
+    await reply(replyToken, [c]);
+    return;
+  }
+  await db.from('line_users').update({ offer_answer: 'talk', offer_answered_at: now, needs_attention: true, attention_note: 'มีปัญหา · ผู้สมัครขอคุยเรื่องราคา', attention_at: now }).eq('line_user_id', u.line_user_id);
+  await logEvent(db, u.line_user_id, 'ขอคุยเรื่องราคา', '', 'ผู้สมัคร', 'candidate');
+  const out = `รับทราบค่ะ ทีม HOOSE จะติดต่อคุณ${name} เรื่องราคาในแชทนี้โดยเร็วค่ะ`;
+  await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: 'ขอคุยเรื่องราคาเพิ่ม' }, { line_user_id: u.line_user_id, role: 'assistant', content: out }]);
+  await reply(replyToken, [text(out)]);
 }

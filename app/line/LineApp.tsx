@@ -46,17 +46,18 @@ const EVENT_TH: Record<string, string> = { shoot: '🎥 ถ่ายทำ', bri
 function steps(role: string | null) {
   return role === 'crew'
     ? [['applied', 'ส่งใบสมัครและผลงาน'], ['review', 'ทีมพิจารณา 1-3 วันทำการ'], ['approved', 'ผ่านแล้ว · สมัครบัญชีแอป HOOSE'], ['active', 'รับงาน Open Call']]
-    : [['applied', 'ส่งใบสมัครและผลงาน'], ['survey', 'แบบสอบถาม 4 ข้อ'], ['review', 'รอผล 1-3 วันทำการ'], ['interview', 'สัมภาษณ์'], ['approved', 'ผ่าน · กรอกข้อมูลทีมงาน'], ['active', 'เริ่มรับงาน']];
+    : [['applied', 'ส่งใบสมัครและผลงาน'], ['review', 'ทีมตรวจผลงาน 1-3 วันทำการ'], ['interview', 'สัมภาษณ์'], ['trial', 'ผลงานทดลอง'], ['offer', 'ตกลงราคา'],
+       ['onboarding', 'ข้อมูลส่วนตัว + เอกสาร (ตรวจภายใน 3 วัน)'], ['approved', 'ยินดีต้อนรับ · ClickUp'], ['active', 'พร้อมรับงานจริง']];
 }
 /** How many steps are done for this person. */
 function doneCount(m: Me) {
   const crew = m.role === 'crew';
-  const order = ['new', 'applying', 'applied', 'interview', 'approved', 'active'];
+  const order = ['new', 'applying', 'applied', 'interview', 'trial', 'offer', 'onboarding', 'approved', 'active'];
   const i = order.indexOf(m.status);
   if (i < 2) return 0;
   if (crew) return m.status === 'applied' ? 1 : m.status === 'interview' ? 2 : m.status === 'approved' ? 3 : 4;
-  if (m.status === 'applied') return m.survey_done_at ? 2 : 1;
-  return { interview: 3, approved: 5, active: 6 }[m.status] || 3;
+  if (m.status === 'applied') return 1;
+  return ({ interview: 2, trial: 3, offer: 4, onboarding: 5, approved: 6, active: 8 } as Record<string, number>)[m.status] ?? 2;
 }
 
 export default function LineApp({ liffId, view: initial }: { liffId: string; view: View }) {

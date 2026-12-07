@@ -227,26 +227,71 @@ export const EDITOR_TYPE_TH: Record<string, string> = {
   motion: 'AE Motion · นักตัดต่อคลิปสั้น After Effects'
 };
 
-export function resultCard(status: string, role: string | null, message: string, interviewUrl = '', linkToken = '', docs: { name: string; url: string }[] = [], editorType: string | null = null): LineMessage | null {
+/** Extra details some steps carry (trial brief, offer price, welcome links). */
+export type StepExtra = {
+  trialBrief?: string; trialDue?: string | null; rate?: number | null;
+  links?: { tutorial?: string; policy?: string; clickup?: string; call?: string };
+};
+const dueTh = (s?: string | null) => s ? new Date(s).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' }) : '';
+
+export function resultCard(status: string, role: string | null, message: string, interviewUrl = '', linkToken = '', docs: { name: string; url: string }[] = [], editorType: string | null = null, x: StepExtra = {}): LineMessage | null {
   const typeLine = role === 'editor' && editorType && EDITOR_TYPE_TH[editorType] ? ['ประเภท: ' + EDITOR_TYPE_TH[editorType]] : [];
+  if (status === 'trial') {
+    const link = (x.trialBrief || '').match(/https?:\/\/\S+/)?.[0];
+    return card('ผ่านการสัมภาษณ์ · งานทดลอง', 'ผ่านเข้ารอบ · ผลงานทดลอง', [
+      message,
+      x.trialBrief ? 'โจทย์: ' + x.trialBrief.replace(/https?:\/\/\S+/g, '').trim().slice(0, 300) : '',
+      x.trialDue ? 'กำหนดส่ง: ' + dueTh(x.trialDue) : '',
+      'ส่งลิงก์ผลงานทดลอง (Google Drive / YouTube) ในแชทนี้ แล้วพิมพ์ "เสร็จสิ้น" ค่ะ'
+    ].filter(Boolean), link ? [{ label: 'เปิดโจทย์/ฟุตเทจ', uri: link, primary: true }] : [], 'HOOSE · ผลงานทดลอง');
+  }
+  if (status === 'offer') return card('ผ่านผลงานทดลอง · ข้อเสนอราคา', 'ผ่านผลงานทดลองแล้ว 🎉', [
+    message,
+    ...typeLine,
+    x.rate ? `ราคาที่ทีมเสนอ: ${x.rate.toLocaleString('th-TH')} บาท / ชิ้นงาน` : '',
+    'กรุณากด "ยอมรับราคา" เพื่อไปขั้นถัดไป หรือ "ขอคุยเพิ่ม" หากต้องการคุยกับทีมค่ะ'
+  ].filter(Boolean), [
+    { label: '✓ ยอมรับราคา', data: 'action=offer&a=yes', display: 'ยอมรับราคาค่ะ/ครับ', primary: true },
+    { label: 'ขอคุยเพิ่ม', data: 'action=offer&a=talk', display: 'ขอคุยเรื่องราคาเพิ่มค่ะ/ครับ' }
+  ], 'HOOSE · ข้อเสนอราคา');
   if (status === 'interview') return card('ผ่านการพิจารณาผลงาน · นัดสัมภาษณ์ พูดคุยกับทีม', 'ผ่านการพิจารณาผลงาน', [message, ...typeLine, 'กรุณากดปุ่มด้านล่างเพื่อเลือกเวลานัดสัมภาษณ์ พูดคุย แล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ'],
     [{ label: 'เลือกเวลานัดสัมภาษณ์', uri: interviewUrl || MEETING_URL, primary: true }]);
-  if (status === 'onboarding') return card('เอกสารและแบบฟอร์มข้อมูล', 'เอกสารและแบบฟอร์มข้อมูล', [
+  if (status === 'onboarding') return card('ข้อมูลส่วนตัว เอกสาร และยืนยันตัวตน', 'ข้อมูลส่วนตัว + เอกสาร', [
     message,
-    docs.length ? '1. อ่านเอกสารด้านล่าง' : '',
-    (docs.length ? '2' : '1') + '. กรอกแบบฟอร์มข้อมูลทีมงาน',
-    (docs.length ? '3' : '2') + '. พิมพ์ "เสร็จสิ้น" ในแชทนี้'
+    docs.length ? '1. อ่านและเซ็นเอกสารด้านล่าง' : '',
+    (docs.length ? '2' : '1') + '. กรอกแบบฟอร์มข้อมูลส่วนตัว (ใช้ยืนยันตัวตน)',
+    (docs.length ? '3' : '2') + '. พิมพ์ "เสร็จสิ้น" ในแชทนี้',
+    'ทีมจะตรวจเอกสารและยืนยันตัวตนภายใน 3 วันค่ะ'
   ].filter(Boolean), [
     ...docs.slice(0, 3).map(d => ({ label: d.name.slice(0, 32), uri: d.url })),
     { label: 'กรอกแบบฟอร์มข้อมูล', uri: EDITOR_ONBOARD_FORM, primary: true }
   ]);
-  if (status === 'approved') return card('สร้างบัญชี HOOSE', 'สร้างบัญชี HOOSE', [message, ...typeLine,
-    'กรุณากดปุ่มด้านล่างเพื่อสร้างบัญชีหรือเข้าสู่ระบบ แล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ'],
-    linkToken ? [{ label: 'สร้างบัญชี / เข้าสู่ระบบ HOOSE', uri: accountUrl(linkToken), primary: true }] : []);
+  if (status === 'approved') {
+    const L = x.links || {};
+    return card('ผ่านการอนุมัติ · ยินดีต้อนรับสู่ทีม HOOSE', 'ยินดีต้อนรับสู่ทีมตัดต่อ HOOSE 🎉', [message, ...typeLine,
+      '1. ดูวิดีโอวิธีรับงานใน ClickUp และอ่านนโยบายการทำงาน',
+      '2. สร้างบัญชี HOOSE แล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้',
+      '3. ทีมจะเพิ่มคุณเข้า ClickUp Workspace' + (L.call ? ' (อยากให้ทีมอธิบายการใช้ ClickUp กดนัดคุยได้ค่ะ)' : '')],
+      [
+        ...(L.tutorial ? [{ label: '▶ วิดีโอวิธีรับงาน', uri: L.tutorial }] : []),
+        ...(L.policy ? [{ label: 'นโยบายการทำงาน', uri: L.policy }] : []),
+        ...(L.call ? [{ label: 'นัดคุยเรื่อง ClickUp', uri: L.call }] : []),
+        ...(linkToken ? [{ label: 'สร้างบัญชี HOOSE', uri: accountUrl(linkToken), primary: true }] : [])
+      ], 'HOOSE · ยินดีต้อนรับ');
+  }
   if (status === 'rejected') return card('ผลการสมัคร', 'ผลการสมัคร', [message], []);
   if (status === 'active') return card('ลงทะเบียนทีมงานแล้ว', 'เป็นทีมงาน HOOSE แล้ว 💙', [message],
     role !== 'editor' && liffUrl('projects') ? [{ label: '🎬 ดูโปรเจกต์', uri: liffUrl('projects'), primary: true }] : []);
   return null;
+}
+
+/** 1 hour before the interview (from the Calendly time). */
+export function interviewReminderCard(name: string, at: string, url = ''): LineMessage {
+  return card('อีก 1 ชั่วโมงถึงเวลานัดสัมภาษณ์', 'อีก 1 ชั่วโมงถึงเวลานัดสัมภาษณ์ค่ะ', [
+    `คุณ${name} · ${dueTh(at)}`,
+    'กรุณาเตรียมตัวและเข้าลิงก์ประชุมตามที่ได้รับในอีเมลจาก Calendly ตรงเวลานะคะ',
+    'หากไม่สะดวก กรุณาเลื่อนนัดผ่านอีเมลจาก Calendly หรือพิมพ์แจ้งในแชทนี้ค่ะ'
+  ], url ? [{ label: 'เลื่อน / ดูนัดหมาย', uri: url }] : [], 'HOOSE · แจ้งเตือนนัดสัมภาษณ์');
 }
 
 /** After the app account is linked. */

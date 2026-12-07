@@ -4,6 +4,9 @@ import { getSetting, setSetting } from '@/lib/settings';
 import { mailConfigured, sendMail } from '@/lib/mail';
 import { push, text } from '@/lib/line';
 import { formRows, nameKey, type FormRow } from '@/lib/gform';
+import { SITE, interviewReminderCard } from '@/lib/line-cards';
+import { calendlyConfigured, logEvent, syncCalendly } from '@/lib/recruit-server';
+import { alerts, JOURNEY, subStep, type RU } from '@/lib/recruit';
 
 // Called every minute by Supabase pg_cron (x-cron-key = app_settings.cron_key).
 // People who started applying but have not finished get a short nudge:
@@ -19,7 +22,8 @@ export const maxDuration = 60; // Google Sheets reads can be slow; 30 s timed ou
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 /** 15 min / 1 h 30 min nudges only for silences that start after this change went live (no burst to older chats). */
 const NEW_NUDGES_FROM = Date.parse('2026-11-30T14:30:00Z');
-type U = { line_user_id: string; display_name: string; full_name: string; email: string; phone: string; role: string | null; status: string; position: string; portfolio_url: string; created_at: string; profile_id: string | null; interview_booked_at: string | null; status_changed_at: string | null };
+type U = { line_user_id: string; display_name: string; full_name: string; email: string; phone: string; role: string | null; status: string; position: string; portfolio_url: string; created_at: string; profile_id: string | null; interview_booked_at: string | null; status_changed_at: string | null;
+  trial_sent_at?: string | null; trial_submitted_at?: string | null; offer_sent_at?: string | null; offer_answer?: string | null; docs_submitted_at?: string | null };
 
 function progress(u: U) {
   const tick = (ok: boolean, label: string) => `${ok ? '[เรียบร้อย]' : '[ยังไม่ครบ]'} ${label}`;
@@ -76,7 +80,9 @@ function reAsk(u: U, name: string, lastBot = '', formSeen: boolean | null = null
     return u.portfolio_url ? `หาก${who}ส่งผลงานครบแล้ว กรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ` : nextStep(u);
   }
   if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดสัมภาษณ์" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
-  if (u.status === 'onboarding') return `กรุณาอ่านเอกสารและกรอกแบบฟอร์มข้อมูล เมื่อเสร็จแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
+  if (u.status === 'trial' && u.trial_sent_at && !u.trial_submitted_at) return `กรุณาส่งลิงก์ผลงานทดลองในแชทนี้ เมื่อส่งครบแล้วกรุณาพิมพ์ "เสร็จสิ้น" ค่ะ`;
+  if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer) return `กรุณากด "ยอมรับราคา" หรือ "ขอคุยเพิ่ม" ในการ์ดข้อเสนอราคาด้านบนค่ะ`;
+  if (u.status === 'onboarding' && !u.docs_submitted_at) return `กรุณาอ่านและเซ็นเอกสาร กรอกแบบฟอร์มข้อมูลส่วนตัว เมื่อเสร็จแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   if (u.status === 'approved' && !u.profile_id) return `กรุณากดปุ่ม "สร้างบัญชี / เข้าสู่ระบบ HOOSE" ในการ์ดด้านบน เมื่อเสร็จแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   return '';
 }
@@ -87,9 +93,10 @@ export async function POST(req: Request) {
   if (!key || req.headers.get('x-cron-key') !== key) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
 
   const now = Date.now();
-  const { data: people } = await db.from('line_users').select('line_user_id, display_name, full_name, email, phone, role, status, position, portfolio_url, created_at, profile_id, interview_booked_at, status_changed_at')
-    .in('status', ['new', 'applying', 'interview', 'onboarding', 'approved']).eq('following', true).gte('created_at', new Date(now - 60 * DAY).toISOString());
-  if (!people?.length) return NextResponse.json({ ok: true, sent: 0 });
+  const journey = await journeyTick(db, now);
+  const { data: people } = await db.from('line_users').select('line_user_id, display_name, full_name, email, phone, role, status, position, portfolio_url, created_at, profile_id, interview_booked_at, status_changed_at, trial_sent_at, trial_submitted_at, offer_sent_at, offer_answer, docs_submitted_at')
+    .in('status', ['new', 'applying', 'interview', 'trial', 'offer', 'onboarding', 'approved']).eq('following', true).gte('created_at', new Date(now - 60 * DAY).toISOString());
+  if (!people?.length) return NextResponse.json({ ok: true, sent: 0, journey });
   const ids = people.map(p => p.line_user_id);
   const [{ data: msgs }, { data: sent }] = await Promise.all([
     db.from('line_messages').select('id, line_user_id, role, content, created_at').in('line_user_id', ids).gte('created_at', new Date(now - 8 * DAY).toISOString()).order('id', { ascending: false }),
@@ -158,7 +165,7 @@ export async function POST(req: Request) {
   if (new Date(now).getUTCMinutes() % 5 === 0) {
     try { mailed = await formOnlyEmails(db, now); } catch (e) { console.error('form emails', (e as Error).message); }
   }
-  return NextResponse.json({ ok: true, sent: count, mailed });
+  return NextResponse.json({ ok: true, sent: count, mailed, journey });
 }
 
 const OA_ADD = 'https://line.me/R/ti/p/%40328flcle';
@@ -218,4 +225,75 @@ async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Prom
   }
   if (n) await setSetting(db, 'form_followups', JSON.stringify(sent));
   return n;
+}
+
+const RU_COLS = 'line_user_id, display_name, full_name, role, status, following, applied_at, status_changed_at, interview_booked_at, interview_at, interview_done_at, interview_reminded_at, interview_url, trial_sent_at, trial_due_at, trial_submitted_at, trial_reminded_at, offer_sent_at, offer_answer, docs_sent_at, docs_submitted_at, docs_verified_at, profile_id, clickup_joined_at';
+
+/**
+ * Journey timers (every minute): Calendly sync (every 5 min), LINE reminder 1 h before the interview,
+ * trial deadline reminder (24 h before), and at 09:00 (Bangkok) an e-mail to the admins listing every "กันหลวม" alert.
+ */
+async function journeyTick(db: ReturnType<typeof sbAdmin>, now: number) {
+  const res = { calendly: 0, interviewReminders: 0, trialReminders: 0, digest: 0, error: '' };
+  const minute = new Date(now).getUTCMinutes();
+  if (calendlyConfigured() && minute % 5 === 0) {
+    const r = await syncCalendly(db); res.calendly = r.updated; if (r.error) res.error = r.error;
+  }
+  const { data: rows } = await db.from('line_users').select(RU_COLS).in('status', ['applied', 'interview', 'trial', 'offer', 'onboarding', 'approved']);
+  for (const u of rows || []) {
+    const name = u.full_name || u.display_name || '';
+    try {
+      // 1 hour before the interview (sent once; a rescheduled time clears interview_reminded_at).
+      if (u.status === 'interview' && u.interview_at && !u.interview_reminded_at && u.following) {
+        const left = +new Date(u.interview_at) - now;
+        if (left > 0 && left <= 60 * MIN) {
+          await push(u.line_user_id, [interviewReminderCard(name, u.interview_at)]);
+          await db.from('line_users').update({ interview_reminded_at: new Date(now).toISOString() }).eq('line_user_id', u.line_user_id);
+          await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: '[แจ้งเตือน] อีก 1 ชั่วโมงถึงเวลานัดสัมภาษณ์' });
+          await logEvent(db, u.line_user_id, 'แจ้งเตือนใน LINE 1 ชม.ก่อนสัมภาษณ์');
+          res.interviewReminders++;
+        }
+      }
+      // Trial work: 24 h before the deadline if nothing was sent yet.
+      if (u.status === 'trial' && u.trial_sent_at && u.trial_due_at && !u.trial_submitted_at && !u.trial_reminded_at && u.following) {
+        const left = +new Date(u.trial_due_at) - now;
+        if (left > 0 && left <= DAY) {
+          const body = `คุณ${name} อย่าลืมส่งผลงานทดลองนะคะ กำหนดส่ง ${new Date(u.trial_due_at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' })} ส่งลิงก์ในแชทนี้แล้วพิมพ์ "เสร็จสิ้น" ค่ะ`;
+          await push(u.line_user_id, [text(body)]);
+          await db.from('line_users').update({ trial_reminded_at: new Date(now).toISOString() }).eq('line_user_id', u.line_user_id);
+          await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: body });
+          await logEvent(db, u.line_user_id, 'เตือนกำหนดส่งงานทดลอง (24 ชม.)');
+          res.trialReminders++;
+        }
+      }
+    } catch (e) { console.error('journey', u.line_user_id, (e as Error).message); }
+  }
+  // Daily 09:00 Bangkok (02:00 UTC): e-mail the admins what is stuck.
+  const d = new Date(now);
+  if (d.getUTCHours() === 2 && minute === 0 && mailConfigured()) {
+    try { res.digest = await digest(db, (rows || []) as unknown as (RU & { line_user_id: string })[]); } catch (e) { console.error('digest', (e as Error).message); }
+  }
+  return res;
+}
+
+async function digest(db: ReturnType<typeof sbAdmin>, rows: (RU & { line_user_id: string })[]) {
+  const items = rows.map(u => ({ u, a: alerts(u) })).filter(x => x.a.length);
+  if (!items.length) return 0;
+  const { data: admins } = await db.from('hoose_admins').select('user_id');
+  const emails: string[] = [];
+  for (const a of admins || []) {
+    const { data } = await db.auth.admin.getUserById(a.user_id);
+    if (data.user?.email) emails.push(data.user.email);
+  }
+  if (!emails.length) return 0;
+  const site = SITE;
+  const lines = JOURNEY.flatMap(st => {
+    const xs = items.filter(x => x.u.status === st.key);
+    return xs.length ? [`${st.no}. ${st.title}`, ...xs.map(x => `  • ${x.u.full_name || x.u.display_name} — ${x.a.map(a => a.text).join(' / ')} (${subStep(x.u)})`)] : [];
+  });
+  const subject = `HOOSE · Pipeline มี ${items.length} คนที่ต้องดำเนินการ`;
+  const textBody = ['สรุปงานรับสมัครที่ค้าง (กันหลวม) ประจำวัน', ...lines, '', `เปิด Pipeline: ${site}/admin/line`].join('\n');
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#0E0E1A"><p><b>สรุปงานรับสมัครที่ค้าง ประจำวัน</b></p>${lines.map(l => `<p style="margin:2px 0">${l.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))}</p>`).join('')}<p><a href="${site}/admin/line" style="color:#0D00FF;font-weight:bold">เปิด Pipeline</a></p></div>`;
+  for (const e of emails) await sendMail(e, subject, html, textBody);
+  return emails.length;
 }
