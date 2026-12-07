@@ -229,7 +229,7 @@ export const EDITOR_TYPE_TH: Record<string, string> = {
 
 /** Extra details some steps carry (trial brief, offer price, welcome links). */
 export type StepExtra = {
-  trialBrief?: string; trialDue?: string | null; rate?: number | null; scope?: string;
+  trialBrief?: string; trialDue?: string | null; rate?: number | null; scope?: string; scopeUrl?: string;
   links?: { tutorial?: string; policy?: string; clickup?: string; call?: string };
 };
 const dueTh = (s?: string | null) => s ? new Date(s).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' }) : '';
@@ -248,7 +248,7 @@ export function resultCard(status: string, role: string | null, message: string,
   if (status === 'offer') return card('รายละเอียดงานและเรทราคา', 'รายละเอียดงานและเรทราคา', [
     message,
     ...typeLine,
-    x.scope ? 'ขอบเขตงาน: ' + x.scope.slice(0, 500) : '',
+    x.scope ? 'ขอบเขตงาน: ' + x.scope.slice(0, 500) : x.scopeUrl ? 'ขอบเขตงาน (Workscope): เปิดไฟล์จากปุ่มด้านล่าง' : '',
     x.rate ? `เรทราคา: ${x.rate.toLocaleString('th-TH')} บาท / ชิ้นงาน` : '',
     'กรุณากด "ตกลง" เพื่อไปขั้นถัดไป หรือ "ขอคุยเพิ่ม" หากต้องการคุยกับทีมค่ะ'
   ].filter(Boolean), [

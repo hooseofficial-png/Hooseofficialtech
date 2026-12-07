@@ -6,6 +6,7 @@ import { MEETING_URL, resultCard, withQuickMenu } from '@/lib/line-cards';
 import { docLinks } from '@/lib/line-docs';
 import { formRows, rowPatch } from '@/lib/gform';
 import { logEvent, recruitLinks } from '@/lib/recruit-server';
+import { DOCS_BUCKET } from '@/lib/line-docs';
 import { sbServer } from '@/lib/supabase/server';
 
 const STAGE_TH: Record<string, string> = { applied: 'ตรวจผลงาน', interview: 'อนุมัติผลงาน → สัมภาษณ์', trial: 'สัมภาษณ์เสร็จสิ้น → ส่งผลงานทดลอง', offer: 'อนุมัติผลงานทดลอง → ตกลงรายละเอียดงาน',
@@ -99,9 +100,9 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   }
   const db = sbAdmin();
   if (b.step === 'offer_send' || b.step === 'offer_resend') {
-    const { data: cur } = await db.from('line_users').select('rate, offer_scope').eq('line_user_id', params.id).single();
+    const { data: cur } = await db.from('line_users').select('rate, offer_scope, offer_scope_path').eq('line_user_id', params.id).single();
     if (!(b.rate ?? cur?.rate)) return NextResponse.json({ error: 'กรุณาใส่เรทราคาก่อนส่ง' }, { status: 400 });
-    if (!((b.offer_scope ?? cur?.offer_scope) || '').trim()) return NextResponse.json({ error: 'กรุณาใส่ Workscope ก่อนส่ง' }, { status: 400 });
+    if (!cur?.offer_scope_path && !((b.offer_scope ?? cur?.offer_scope) || '').trim()) return NextResponse.json({ error: 'กรุณาอัปโหลด Workscope (PDF) ก่อนส่ง' }, { status: 400 });
   }
   if (b.status === 'trial' && !(b.trial_brief || '').trim()) {
     const { data: cur } = await db.from('line_users').select('trial_brief').eq('line_user_id', params.id).single();
@@ -137,14 +138,16 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   const msg = (b.notify || '').trim().slice(0, 2000);
   if (msg) {
     try {
-      const { data: u } = await db.from('line_users').select('role, status, survey_done_at, interview_url, profile_id, editor_type, rate, trial_brief, trial_due_at, offer_scope').eq('line_user_id', params.id).single();
+      const { data: u } = await db.from('line_users').select('role, status, survey_done_at, interview_url, profile_id, editor_type, rate, trial_brief, trial_due_at, offer_scope, offer_scope_path').eq('line_user_id', params.id).single();
       // Which card goes with this move: the new stage's card, or the current stage's card for a resend step.
       // Entering stage 4 is only a "passed" text; the work-scope card goes with offer_send.
       const cardStatus = (b.status === 'offer' ? '' : b.status) || ({ no_show: 'interview', trial_resend: 'trial', offer_send: 'offer', offer_resend: 'offer', docs_more: 'onboarding', welcome_resend: 'approved' } as Record<string, string>)[b.step || ''] || '';
       const docs = cardStatus === 'onboarding' ? await docLinks(db, u?.role ?? null) : [];
       const links = cardStatus === 'approved' ? await recruitLinks(db) : undefined;
+      const scopeUrl = cardStatus === 'offer' && u?.offer_scope_path
+        ? (await db.storage.from(DOCS_BUCKET).createSignedUrl(u.offer_scope_path, 60 * 24 * 3600)).data?.signedUrl || '' : '';
       const cardMsg = cardStatus ? resultCard(cardStatus, u?.role ?? null, msg, u?.interview_url || '', signLink(params.id), docs, u?.editor_type ?? null,
-        { trialBrief: u?.trial_brief || '', trialDue: u?.trial_due_at, rate: u?.rate, scope: u?.offer_scope || '', links }) : null;
+        { trialBrief: u?.trial_brief || '', trialDue: u?.trial_due_at, rate: u?.rate, scope: u?.offer_scope || '', scopeUrl, links }) : null;
       await push(params.id, [withQuickMenu(cardMsg || text(msg), { role: u?.role ?? null, status: u?.status || '', profile_id: u?.profile_id ?? null, survey_done_at: u?.survey_done_at })]); sent = true;
       await db.from('line_messages').insert({ line_user_id: params.id, role: 'assistant', content: `[แอดมิน] ${msg}` });
     } catch (e) { sendError = (e as Error).message; }

@@ -9,7 +9,7 @@ import { JOURNEY, alerts, interviewOrder, subStep, teamTurn, thTime } from '@/li
 type U = { line_user_id: string; display_name: string; full_name: string; phone: string; email: string; role: string | null; status: string; position: string; portfolio_url: string; following: boolean; last_seen_at: string; applied_at: string | null; created_at: string; status_changed_at: string | null; needs_attention: boolean; attention_note: string; survey: Record<string, string | string[]>; survey_done_at: string | null; picture_url: string; editor_type: 'general' | 'motion' | null; rate: number | null; bank_name: string | null; bank_account: string | null;
   profile_id: string | null; clickup_user_id: number | null; interview_booked_at: string | null; interview_at: string | null; interview_done_at: string | null; interview_reminded_at: string | null; no_show_count: number;
   trial_brief: string | null; trial_due_at: string | null; trial_sent_at: string | null; trial_url: string | null; trial_submitted_at: string | null;
-  offer_sent_at: string | null; offer_answer: string | null; offer_answered_at: string | null; docs_sent_at: string | null; docs_submitted_at: string | null; docs_verified_at: string | null; welcome_sent_at: string | null; clickup_joined_at: string | null; offer_scope: string | null; interview_join_url: string | null };
+  offer_sent_at: string | null; offer_answer: string | null; offer_answered_at: string | null; docs_sent_at: string | null; docs_submitted_at: string | null; docs_verified_at: string | null; welcome_sent_at: string | null; clickup_joined_at: string | null; offer_scope: string | null; interview_join_url: string | null; offer_scope_path: string | null };
 const ED_TYPE: Record<string, { label: string; min: number; max: number }> = { general: { label: 'ทั่วไป', min: 300, max: 500 }, motion: { label: 'After Effects Motion', min: 800, max: 1500 } };
 const isProblem = (u: { needs_attention: boolean; attention_note: string }) => u.needs_attention && /^มีปัญหา/.test(u.attention_note || '');
 const CONFIRM_TEXT = (name: string) => `ได้รับใบสมัครของคุณ${name} เรียบร้อยแล้วค่ะ 🙏 กรุณารอการยืนยันจากทีม HOOSE ภายใน 1-3 วัน ในแชทนี้นะคะ ขอบคุณค่า`;
@@ -101,7 +101,7 @@ export default function LineAdmin() {
 
 /** Recruiting journey: 7 stages, each card shows the sub-step, what's overdue, and the one human action that moves it on. */
 function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
-  const [busy, setBusy] = useState(''); const [over, setOver] = useState('');
+  const [busy, setBusy] = useState(''); const [over, setOver] = useState(''); const [panel, setPanel] = useState('');
   // Google Form applications not finished in LINE yet (no "เสร็จสิ้น", or not linked to a LINE person).
   const [formAll, setFormRowsNew] = useState<FRow[]>([]);
   const formRowsNew = formAll.filter(r => !r.lost);
@@ -193,16 +193,34 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
   }
   const late = inJourney.map(u => ({ u, a: alerts(u) })).filter(x => x.a.length);
   return <>
-    <details className="card" style={{ padding: '10px 16px' }}>
-      <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 14 }}>ตั้งค่า (Google Form · เอกสาร · ลิงก์การ์ดต้อนรับ · Calendly)</summary>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}><RecruitSettings /><FormSheet /><Docs /></div>
-    </details>
-    {late.length > 0 && <section className="card" style={{ gap: 6, padding: '12px 16px', borderColor: '#E5484D' }}>
-      <b style={{ fontSize: 14, color: '#E5484D' }}>ต้องทำตอนนี้ · {late.length}</b>
-      <div className="row w" style={{ gap: 6 }}>
-        {late.map(({ u, a }) => <Link key={u.line_user_id} href={`/admin/line/${u.line_user_id}`} className="chip" style={{ fontSize: 12 }}>{nm(u)} · {a[0].text}</Link>)}
-      </div>
+    {/* Three square tiles; tap one to open its details below. */}
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 160px))', gap: 10 }}>
+      {([['late', 'ต้องทำตอนนี้', late.length, late.length ? '#E5484D' : ''], ['lost', 'Lead เสีย', lostRows.length, ''], ['settings', 'ตั้งค่า', null, '']] as [string, string, number | null, string][]).map(([k, label, n, c]) => (
+        <button key={k} onClick={() => setPanel(panel === k ? '' : k)} className="card"
+          style={{ aspectRatio: '1 / 1', maxHeight: 120, padding: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', cursor: 'pointer', textAlign: 'left',
+            borderColor: panel === k ? 'var(--blue)' : c || undefined, background: panel === k ? '#F1F0FF' : undefined }}>
+          <b style={{ fontSize: 13, color: c || 'var(--ink)' }}>{label}</b>
+          {n !== null ? <span style={{ fontSize: 32, fontWeight: 800, color: c || 'var(--ink)', lineHeight: 1 }}>{n}</span> : <span style={{ fontSize: 26 }}>⚙</span>}
+        </button>))}
+    </div>
+    {panel === 'late' && <section className="card" style={{ gap: 6, padding: '12px 16px' }}>
+      {late.length ? late.map(({ u, a }) => <Link key={u.line_user_id} href={`/admin/line/${u.line_user_id}`} className="between" style={{ fontSize: 13, color: 'var(--ink)', gap: 8 }}>
+        <b className="ell">{nm(u)}</b><span className="mut ell">{JOURNEY.find(j => j.key === u.status)?.title} · {a.map(x => x.text).join(' / ')}</span></Link>)
+        : <span className="mut" style={{ fontSize: 13 }}>ไม่มีงานค้าง</span>}
     </section>}
+    {panel === 'lost' && <section className="card" style={{ gap: 6, padding: '12px 16px' }}>
+      <span className="mut" style={{ fontSize: 12 }}>กรอก Google Form แต่ไม่ทักเข้า LINE · กด Follow up เพื่อส่งอีเมลอีกครั้ง</span>
+      {lostRows.length ? lostRows.map(r => (
+        <div key={r.ts} className="between" style={{ gap: 8, fontSize: 13, flexWrap: 'wrap' }}>
+          <span className="ell"><b>{r.name || r.email || 'ไม่ทราบชื่อ'}</b> <span className="mut">· {fmt(new Date(r.ts).toISOString())} · อีเมล {r.mailed || 0} ครั้ง</span></span>
+          <span className="row" style={{ gap: 6 }}>
+            {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>ผลงาน</a>}
+            <button className="btn sm" disabled={!!busy} onClick={() => followUp(r)}>Follow up</button>
+            <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ลบ</button>
+          </span>
+        </div>)) : <span className="mut" style={{ fontSize: 13 }}>ว่าง</span>}
+    </section>}
+    {panel === 'settings' && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}><RecruitSettings /><FormSheet /><Docs /></div>}
     {/* All 7 stages side by side (wider than the page column) · drag a card to another stage to move it. */}
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 8, width: 'calc(100vw - 40px)', maxWidth: 1800, marginLeft: 'max(calc(50% - 50vw + 20px), calc(50% - 900px))', paddingBottom: 6 }}>
       {JOURNEY.map(st => {
@@ -245,20 +263,6 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
           </section>);
       })}
     </div>
-    {lostRows.length > 0 && <details className="card" style={{ padding: '10px 16px' }}>
-      <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 14 }}>Lead เสีย · {lostRows.length} <span className="mut" style={{ fontWeight: 400, fontSize: 12 }}>(กรอกฟอร์มแต่ไม่ทักเข้า LINE)</span></summary>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-        {lostRows.map(r => (
-          <div key={r.ts} className="between" style={{ gap: 8, fontSize: 13, flexWrap: 'wrap' }}>
-            <span className="ell"><b>{r.name || r.email || 'ไม่ทราบชื่อ'}</b> <span className="mut">· ฟอร์ม {fmt(new Date(r.ts).toISOString())} · ส่งอีเมล {r.mailed || 0} ครั้ง</span></span>
-            <span className="row" style={{ gap: 6 }}>
-              {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>ผลงาน</a>}
-              <button className="btn sm" disabled={!!busy} onClick={() => followUp(r)}>Follow up อีกครั้ง</button>
-              <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ลบ</button>
-            </span>
-          </div>))}
-      </div>
-    </details>}
   </>;
 }
 
@@ -273,7 +277,14 @@ function JourneyCard({ u, n, busy, act, move, reload }: { u: U; n: number; busy:
   const a = alerts(u); const turn = teamTurn(u);
   const [form, setForm] = useState<'' | 'time' | 'trial'>('');
   const [iv, setIv] = useState(toLocalInput(u.interview_at)); const [meet, setMeet] = useState(u.interview_join_url || '');
-  const [scope, setScope] = useState(u.offer_scope || ''); const [rate, setRate] = useState(u.rate ? String(u.rate) : '');
+  const [rate, setRate] = useState(u.rate ? String(u.rate) : ''); const [scopeName, setScopeName] = useState('');
+  async function uploadScope(f?: File) {
+    if (!f) return;
+    const fd = new FormData(); fd.append('file', f);
+    const r = await fetch(`/api/admin/line/${u.line_user_id}/scope`, { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) setScopeName('✓ ' + f.name); toast(r.ok ? 'อัปโหลด Workscope แล้ว' : j.error || 'อัปโหลดไม่สำเร็จ');
+  }
   const [brief, setBrief] = useState(u.trial_brief || '');
   const [due, setDue] = useState(toLocalInput(u.trial_due_at) || toLocalInput(new Date(Date.now() + 3 * DAY).toISOString()));
   const sendTrial = (resend: boolean) => {
@@ -322,19 +333,17 @@ function JourneyCard({ u, n, busy, act, move, reload }: { u: U; n: number; busy:
               : B(u.interview_at ? 'แก้เวลา / Meet' : 'ใส่เวลานัด', () => setForm('time'))}
             {no()}</div>}</>}
 
-        {u.status === 'trial' && !u.trial_sent_at && <>
-          <textarea className="in-t" rows={3} value={brief} onChange={e => setBrief(e.target.value)} placeholder="โจทย์ + ลิงก์ฟุตเทจ" />
-          <input type="datetime-local" className="in-t" value={due} onChange={e => setDue(e.target.value)} title="กำหนดส่ง" />
-          {B('ส่งโจทย์ทาง LINE', () => sendTrial(true), true)}</>}
-        {u.status === 'trial' && u.trial_sent_at && <div className="row w" style={{ gap: 6 }}>
+        {u.status === 'trial' && <div className="row w" style={{ gap: 6 }}>
           {B('✓ อนุมัติ', () => move(u, 'offer', 'อนุมัติผลงานทดลอง', {}, `อนุมัติผลงานทดลองของ ${name} และแจ้งทาง LINE?`), true)}
           {no('ปฏิเสธ')}</div>}
 
         {u.status === 'offer' && <>
           {(!u.offer_sent_at || u.offer_answer === 'talk') ? <>
-            <textarea className="in-t" rows={3} value={scope} onChange={e => setScope(e.target.value)} placeholder="Workscope เช่น ตัดคลิปสั้น 15–60 วิ, 4 คลิป/สัปดาห์, ส่งภายใน 48 ชม." />
             <input className="in-t" inputMode="numeric" value={rate} onChange={e => setRate(e.target.value.replace(/\D/g, ''))} placeholder="เรทราคา (บาท/ชิ้น)" />
-            {B(u.offer_sent_at ? 'ส่งรายละเอียดใหม่' : 'ส่งทาง LINE', () => act(u, { step: u.offer_sent_at ? 'offer_resend' : 'offer_send', offer_scope: scope, rate: Number(rate), notify: NOTIFY.offer_send(name) }, 'ส่งรายละเอียดงาน', `ส่ง Workscope + เรท ${Number(rate).toLocaleString('th-TH')} บาท/ชิ้น ให้ ${name}?`), true, !scope.trim() || !rate)}
+            <label className="btn sm" style={{ cursor: 'pointer', whiteSpace: 'normal', height: 'auto', padding: '6px 10px' }}>
+              {scopeName || (u.offer_scope_path ? '✓ Workscope.pdf (เปลี่ยนไฟล์)' : '+ อัปโหลด Workscope (PDF)')}
+              <input type="file" accept="application/pdf" hidden onChange={e => uploadScope(e.target.files?.[0])} /></label>
+            {B(u.offer_sent_at ? 'ส่งรายละเอียดใหม่' : 'ส่งทาง LINE', () => act(u, { step: u.offer_sent_at ? 'offer_resend' : 'offer_send', rate: Number(rate), notify: NOTIFY.offer_send(name) }, 'ส่งรายละเอียดงาน', `ส่ง Workscope + เรท ${Number(rate).toLocaleString('th-TH')} บาท/ชิ้น ให้ ${name}?`), true, !rate || !(u.offer_scope_path || scopeName))}
           </> : <span className="mut" style={{ fontSize: 11 }}>ส่งแล้ว {fmt(u.offer_sent_at)} · {u.rate?.toLocaleString('th-TH')} บาท/ชิ้น</span>}
           <div className="row w" style={{ gap: 6 }}>
             {u.offer_sent_at && B('ตกลงแล้ว', () => move(u, 'onboarding', 'ตกลงรายละเอียดงาน · ส่งเอกสาร', {}, `ยืนยันแทนว่า ${name} ตกลงแล้ว และส่งเอกสาร?`))}
