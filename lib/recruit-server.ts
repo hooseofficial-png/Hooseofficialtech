@@ -39,7 +39,7 @@ async function cal<T>(path: string): Promise<T> {
 const nameKey = (x: string) => (x || '').toLowerCase().replace(/^\s*(นางสาว|นาง|นาย|น\.ส\.|คุณ|mr\.?|mrs\.?|ms\.?|miss)\s*/i, '').replace(/[\s.]/g, '');
 
 /**
- * Read booked meetings from Calendly (2 days back → 30 days ahead) and attach each to the applicant in the interview
+ * Read booked meetings from Calendly (14 days back → 30 days ahead; past ones only fill an empty time) and attach each to the applicant in the interview
  * stage with the same e-mail (or the same full name). Canceled meetings clear the time. Returns people updated.
  */
 export async function syncCalendly(db: SupabaseClient): Promise<{ updated: number; error?: string }> {
@@ -50,7 +50,7 @@ export async function syncCalendly(db: SupabaseClient): Promise<{ updated: numbe
     if (!people?.length) return { updated: 0 };
     const me = await cal<{ resource: { current_organization: string } }>('/users/me');
     const org = encodeURIComponent(me.resource.current_organization);
-    const min = new Date(Date.now() - 2 * 864e5).toISOString(), max = new Date(Date.now() + 30 * 864e5).toISOString();
+    const min = new Date(Date.now() - 14 * 864e5).toISOString(), max = new Date(Date.now() + 30 * 864e5).toISOString();
     const list = async (status: string) => (await cal<{ collection: CalEvent[] }>(
       `/scheduled_events?organization=${org}&status=${status}&min_start_time=${min}&max_start_time=${max}&count=100&sort=start_time:asc`)).collection;
     const [active, canceled] = await Promise.all([list('active'), list('canceled')]);

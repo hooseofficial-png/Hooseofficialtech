@@ -32,6 +32,7 @@ export function subStep(u: RU): string {
     case 'interview':
       if (u.interview_done_at) return 'สัมภาษณ์แล้ว';
       if (u.interview_at) return t(u.interview_at) > Date.now() ? 'นัดแล้ว' : 'ถึงเวลานัด · รอผล';
+      if ((u.no_show_count || 0) > 0) return 'ยังไม่ได้นัดใหม่';
       return u.interview_booked_at ? 'แจ้งว่านัดแล้ว (ไม่มีเวลา)' : 'ยังไม่นัด';
     case 'trial':
       if (!u.trial_sent_at) return 'รอส่งโจทย์';
@@ -91,6 +92,8 @@ export function interviewOrder(a: RU, b: RU) {
   if (ta && tb) return ta - tb;
   if (ta) return -1;
   if (tb) return 1;
+  const na = (a.no_show_count || 0) > 0 ? 0 : 1, nb = (b.no_show_count || 0) > 0 ? 0 : 1;
+  if (na !== nb) return na - nb;
   return t(a.status_changed_at) - t(b.status_changed_at);
 }
 

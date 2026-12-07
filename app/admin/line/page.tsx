@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import AdminShell from '@/components/admin/AdminShell';
 import { NOTIFY, ROLE_TH, STATUS_TH, STATUS_CHIP, fmt } from '@/lib/admin-ui';
 import { toast } from '@/lib/ui';
@@ -103,7 +103,9 @@ export default function LineAdmin() {
 function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
   const [busy, setBusy] = useState(''); const [over, setOver] = useState('');
   // Google Form applications not finished in LINE yet (no "เสร็จสิ้น", or not linked to a LINE person).
-  const [formRowsNew, setFormRowsNew] = useState<FRow[]>([]);
+  const [formAll, setFormRowsNew] = useState<FRow[]>([]);
+  const formRowsNew = formAll.filter(r => !r.lost);
+  const lostRows = formAll.filter(r => r.lost && !r.matched);
   useEffect(() => { fetch('/api/admin/gform').then(r => r.json()).then(j => setFormRowsNew((j.rows || []).filter((r: FRow) =>
     Date.now() - r.ts < 14 * DAY && (!r.matched || ['new', 'applying'].includes(r.matched.status))))).catch(() => {}); }, [users]);
   /** One human action: move stage and/or a sub-step, optionally with the LINE card. */
@@ -131,6 +133,15 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
     const j = await res.json().catch(() => ({})); setBusy('');
     toast(!res.ok ? (j.error || 'ไม่สำเร็จ') : j.sendError ? 'ยืนยันแล้ว แต่ส่ง LINE ไม่สำเร็จ' : `ยืนยันผลงานของ ${name} แล้ว · แจ้งใน LINE แล้ว`);
     reload();
+  }
+  /** "Follow up" on a form with no LINE chat: e-mail them now and move the card to "Lead เสีย". */
+  async function followUp(r: FRow) {
+    setBusy('f' + r.ts);
+    const res = await fetch('/api/admin/gform', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ followup: r.ts }) });
+    const j = await res.json().catch(() => ({})); setBusy('');
+    if (!res.ok) { toast(j.error || 'ไม่สำเร็จ'); return; }
+    toast(j.mailed ? `ส่งอีเมล Follow up ถึง ${r.name || r.email} แล้ว · ย้ายไป Lead เสีย` : `ย้ายไป Lead เสีย · ส่งอีเมลไม่ได้ (${j.mailError})`);
+    setFormRowsNew(x => x.map(y => y.ts === r.ts ? { ...y, lost: true, mailed: (y.mailed || 0) + (j.mailed ? 1 : 0) } : y));
   }
   /** "ปฏิเสธ" on a Google Form card: reject the LINE person (if known, with the LINE message) and hide the response. */
   async function rejectForm(r: FRow) {
@@ -215,16 +226,39 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                 {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" className="ell" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>▶ ดูผลงาน</a>}
                 <Missing list={[!r.name && 'ชื่อ', !r.email && 'อีเมล', !r.phone && 'เบอร์โทร', !/^https?:/.test(r.portfolio) && 'ลิงก์ผลงาน']} />
                 {!(r.matched || suggest(r)) && <span className="mut" style={{ fontSize: 11 }}>ยังไม่เจอแชท LINE{r.mailed ? ` · ส่งอีเมลตาม ${r.mailed} ครั้ง` : ''}</span>}
-                <div className="row" style={{ gap: 6 }}>
+                <div className="row w" style={{ gap: 6 }}>
                   {(r.matched || suggest(r)) && <button className="btn p sm" disabled={!!busy} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button>}
+                  {!(r.matched || suggest(r)) && <button className="btn sm" disabled={!!busy} onClick={() => followUp(r)}>Follow up</button>}
                   <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ปฏิเสธ</button>
                 </div>
               </article>))}
             {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '4px' }}>ว่าง</span>
-              : list.map((u, i) => <JourneyCard key={u.line_user_id} u={u} n={st.key === 'interview' ? i + 1 : 0} busy={!!busy} act={act} move={move} reload={reload} />)}
+              : list.map((u, i) => {
+                // Interview column: "นัดแล้ว" first, then "ยังไม่ได้นัดใหม่" (no-show), then "ยังไม่นัด".
+                const grp = (x: U) => x.interview_at ? 'นัดแล้ว' : (x.no_show_count || 0) > 0 ? 'ยังไม่ได้นัดใหม่' : 'ยังไม่นัด';
+                const head = st.key === 'interview' && (i === 0 || grp(list[i - 1]) !== grp(u));
+                return <Fragment key={u.line_user_id}>
+                  {head && <span className="mut" style={{ fontSize: 11, fontWeight: 700, padding: '4px 2px 0' }}>{grp(u)}</span>}
+                  <JourneyCard u={u} n={st.key === 'interview' ? i + 1 : 0} busy={!!busy} act={act} move={move} reload={reload} />
+                </Fragment>;
+              })}
           </section>);
       })}
     </div>
+    {lostRows.length > 0 && <details className="card" style={{ padding: '10px 16px' }}>
+      <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 14 }}>Lead เสีย · {lostRows.length} <span className="mut" style={{ fontWeight: 400, fontSize: 12 }}>(กรอกฟอร์มแต่ไม่ทักเข้า LINE)</span></summary>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+        {lostRows.map(r => (
+          <div key={r.ts} className="between" style={{ gap: 8, fontSize: 13, flexWrap: 'wrap' }}>
+            <span className="ell"><b>{r.name || r.email || 'ไม่ทราบชื่อ'}</b> <span className="mut">· ฟอร์ม {fmt(new Date(r.ts).toISOString())} · ส่งอีเมล {r.mailed || 0} ครั้ง</span></span>
+            <span className="row" style={{ gap: 6 }}>
+              {/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>ผลงาน</a>}
+              <button className="btn sm" disabled={!!busy} onClick={() => followUp(r)}>Follow up อีกครั้ง</button>
+              <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ลบ</button>
+            </span>
+          </div>))}
+      </div>
+    </details>}
   </>;
 }
 
@@ -244,12 +278,12 @@ function JourneyCard({ u, n, busy, act, move, reload }: { u: U; n: number; busy:
   const [due, setDue] = useState(toLocalInput(u.trial_due_at) || toLocalInput(new Date(Date.now() + 3 * DAY).toISOString()));
   const sendTrial = (resend: boolean) => {
     if (!brief.trim()) { toast('ใส่โจทย์งานทดลองก่อน'); return; }
-    const body = { trial_brief: brief, trial_due_at: fromLocalInput(due), notify: resend ? `โจทย์ผลงานทดลอง (ส่งอีกครั้ง) สำหรับคุณ${name}` : NOTIFY.trial(name, u.role) };
+    const body = { trial_brief: brief, trial_due_at: fromLocalInput(due), notify: resend && u.trial_sent_at ? `โจทย์ผลงานทดลอง (ส่งอีกครั้ง) สำหรับคุณ${name}` : NOTIFY.trial(name, u.role) };
     act(u, resend ? { ...body, step: 'trial_resend' } : { ...body, status: 'trial' }, resend ? 'ส่งโจทย์ซ้ำ' : 'ส่งโจทย์ทดลอง');
   };
-  const no = (label = 'ไม่ผ่าน') => <button className="btn sm ghost" disabled={busy} onClick={() => move(u, 'rejected', label, {}, `${label} และแจ้ง ${name} ทาง LINE?`)}>{label}</button>;
+  const no = (label = 'ไม่ผ่าน') => <button className="btn sm ghost" style={{ whiteSpace: 'normal', height: 'auto' }} disabled={busy} onClick={() => move(u, 'rejected', label, {}, `${label} และแจ้ง ${name} ทาง LINE?`)}>{label}</button>;
   const B = (label: string, onClick: () => void, primary = false, disabled = false) =>
-    <button className={'btn sm' + (primary ? ' p' : '')} disabled={busy || disabled} onClick={onClick}>{label}</button>;
+    <button className={'btn sm' + (primary ? ' p' : '')} style={{ whiteSpace: 'normal', height: 'auto', minHeight: 30, lineHeight: 1.25, padding: '6px 10px', textAlign: 'center' }} disabled={busy || disabled} onClick={onClick}>{label}</button>;
   const line = u.status === 'interview' && u.interview_at ? thTime(u.interview_at) : subStep(u);
   return (
     <details className="card" open={turn && u.status !== 'active'} draggable onDragStart={e => { e.dataTransfer.setData('text/plain', u.line_user_id); e.dataTransfer.effectAllowed = 'move'; }}
@@ -288,7 +322,11 @@ function JourneyCard({ u, n, busy, act, move, reload }: { u: U; n: number; busy:
               : B(u.interview_at ? 'แก้เวลา / Meet' : 'ใส่เวลานัด', () => setForm('time'))}
             {no()}</div>}</>}
 
-        {u.status === 'trial' && <div className="row w" style={{ gap: 6 }}>
+        {u.status === 'trial' && !u.trial_sent_at && <>
+          <textarea className="in-t" rows={3} value={brief} onChange={e => setBrief(e.target.value)} placeholder="โจทย์ + ลิงก์ฟุตเทจ" />
+          <input type="datetime-local" className="in-t" value={due} onChange={e => setDue(e.target.value)} title="กำหนดส่ง" />
+          {B('ส่งโจทย์ทาง LINE', () => sendTrial(true), true)}</>}
+        {u.status === 'trial' && u.trial_sent_at && <div className="row w" style={{ gap: 6 }}>
           {B('✓ อนุมัติ', () => move(u, 'offer', 'อนุมัติผลงานทดลอง', {}, `อนุมัติผลงานทดลองของ ${name} และแจ้งทาง LINE?`), true)}
           {no('ปฏิเสธ')}</div>}
 
@@ -361,7 +399,7 @@ function Missing({ list }: { list: (string | false)[] }) {
   if (!m.length) return null;
   return <span className="chip o" style={{ alignSelf: 'flex-start', fontSize: 11, whiteSpace: 'normal' }}>ข้อมูลไม่ครบ: {m.join(', ')}</span>;
 }
-type FRow = { mailed?: number; ts: number; name: string; email: string; phone: string; portfolio: string; matched: { id: string; name: string; status: string } | null };
+type FRow = { lost?: boolean; mailed?: number; ts: number; name: string; email: string; phone: string; portfolio: string; matched: { id: string; name: string; status: string } | null };
 /** Editor applications read from the Google Form responses sheet (read only) + one-time setup. */
 function FormSheet() {
   const [d, setD] = useState<{ configured: boolean; ok: boolean; error: string; url: string; script: string; rows: FRow[] } | null>(null);

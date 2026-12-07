@@ -4,6 +4,7 @@ import { getSetting, setSetting } from '@/lib/settings';
 import { mailConfigured, sendMail } from '@/lib/mail';
 import { push, text } from '@/lib/line';
 import { formRows, nameKey, type FormRow } from '@/lib/gform';
+import { formFollowupMail } from '@/lib/form-mail';
 import { SITE, interviewReminderText } from '@/lib/line-cards';
 import { calendlyConfigured, logEvent, syncCalendly } from '@/lib/recruit-server';
 import { alerts, JOURNEY, subStep, type RU } from '@/lib/recruit';
@@ -168,8 +169,6 @@ export async function POST(req: Request) {
   return NextResponse.json({ ok: true, sent: count, mailed, journey });
 }
 
-const OA_ADD = 'https://line.me/R/ti/p/%40328flcle';
-const escHtml = (x: string) => x.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const dig = (x: string) => { const d = (x || '').replace(/\D/g, '').replace(/^66/, '0'); return /^0\d{8,9}$/.test(d) ? d : ''; };
 
 /**
@@ -194,32 +193,19 @@ async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Prom
   const names = new Map<string, number>();
   for (const p of people || []) { const k = nameKey(p.full_name); if (k.length >= 4) names.set(k, (names.get(k) || 0) + 1); }
   const sent: Record<string, string[]> = JSON.parse((await getSetting(db, 'form_followups')) || '{}');
+  // Leads the team moved to "Lead เสีย" are followed up by hand only.
+  const lost = new Set<number>(JSON.parse((await getSetting(db, 'gform_lost')) || '[]'));
   let n = 0;
   for (const { r, stage } of due) {
+    if (lost.has(r.ts)) continue;
     const k = nameKey(r.name);
     const matched = emails.has(r.email) || (dig(r.phone) && phones.has(dig(r.phone))) || (k.length >= 4 && names.get(k) === 1);
     if (matched) continue;
     const id = String(r.ts);
     if ((sent[id] || []).includes(stage)) continue;
-    const name = r.name ? 'คุณ' + r.name : 'คุณ';
-    const first = stage === '15m' && !(sent[id] || []).length;
-    const missing = [!r.name && 'ชื่อ-นามสกุล', !dig(r.phone) && 'เบอร์โทร', !/^https?:/.test(r.portfolio || '') && 'ลิงก์ผลงาน'].filter(Boolean) as string[];
-    const subject = first ? `HOOSE · อีกขั้นเดียว ใบสมัครนักตัดต่อของ${name}` : `HOOSE · ยังรอ${name}อยู่นะคะ (ใบสมัครนักตัดต่อ)`;
-    const lines = [
-      `สวัสดีค่ะ${name}`,
-      first ? 'ทีม HOOSE ได้รับแบบสอบถามนักตัดต่อของคุณแล้วค่ะ 🙏 เหลืออีกขั้นเดียว ใช้เวลาไม่ถึง 1 นาที เพื่อเริ่มการพิจารณา:'
-            : 'ใบสมัครของคุณยังไม่ได้เริ่มพิจารณา เพราะทีมยังไม่พบแชท LINE ของคุณค่ะ ทำขั้นตอนสั้น ๆ นี้ได้เลยนะคะ:',
-      `1. แอดไลน์ HOOSE: ${OA_ADD}`,
-      `2. กด "สมัครนักตัดต่อ" แล้วพิมพ์ ชื่อ-นามสกุล, อีเมล (${r.email}) และเบอร์โทร`,
-      ...(missing.length ? [`ข้อมูลที่ยังขาดในใบสมัคร: ${missing.join(', ')} (พิมพ์ในแชท LINE ได้เลยค่ะ)`] : []),
-      '3. พิมพ์ "เสร็จสิ้น" น้องฮูสจะจับคู่ใบสมัครและยืนยันให้ในแชททันที',
-      'ทีมจะแจ้งผลและติดต่องานผ่าน LINE ค่ะ ขอบคุณค่ะ',
-      'ทีม HOOSE'
-    ];
-    const html = `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#0E0E1A">${lines.map((l, i) =>
-      i === 2 ? `<p>1. แอดไลน์ HOOSE: <a href="${OA_ADD}" style="color:#0D00FF;font-weight:bold">กดเพื่อเพิ่มเพื่อน @328flcle</a></p>` : `<p>${escHtml(l)}</p>`).join('')}</div>`;
+    const { subject, html, text: plain } = formFollowupMail(r, stage === '15m' && !(sent[id] || []).length);
     try {
-      await sendMail(r.email, subject, html, lines.join('\n\n'));
+      await sendMail(r.email, subject, html, plain);
       sent[id] = [...(sent[id] || []), stage]; n++;
     } catch (e) { console.error('form email', r.email, (e as Error).message); }
   }
