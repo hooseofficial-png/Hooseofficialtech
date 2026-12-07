@@ -193,15 +193,24 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
   }
   const late = inJourney.map(u => ({ u, a: alerts(u) })).filter(x => x.a.length);
   return <>
-    {/* Three square tiles; tap one to open its details below. */}
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 160px))', gap: 10 }}>
-      {([['late', 'ต้องทำตอนนี้', late.length, late.length ? '#E5484D' : ''], ['lost', 'Lead เสีย', lostRows.length, ''], ['settings', 'ตั้งค่า', null, '']] as [string, string, number | null, string][]).map(([k, label, n, c]) => (
-        <button key={k} onClick={() => setPanel(panel === k ? '' : k)} className="card"
-          style={{ aspectRatio: '1 / 1', maxHeight: 120, padding: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', alignItems: 'flex-start', cursor: 'pointer', textAlign: 'left',
-            borderColor: panel === k ? 'var(--blue)' : c || undefined, background: panel === k ? '#F1F0FF' : undefined }}>
-          <b style={{ fontSize: 13, color: c || 'var(--ink)' }}>{label}</b>
-          {n !== null ? <span style={{ fontSize: 32, fontWeight: 800, color: c || 'var(--ink)', lineHeight: 1 }}>{n}</span> : <span style={{ fontSize: 26 }}>⚙</span>}
-        </button>))}
+    {/* Summary strip: 3 tiles in one row; tap one to open its details below. */}
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+      {([['late', 'ต้องทำตอนนี้', late.length, late.length ? '#E5484D' : '#12A150', late.length ? 'งานของทีมที่เลยเวลา' : 'ไม่มีงานค้าง', '!'],
+         ['lost', 'Lead เสีย', lostRows.length, '#8A8AA3', 'กรอกฟอร์ม แต่ไม่ทัก LINE', '↺'],
+         ['settings', 'ตั้งค่า', null, 'var(--blue)', 'Form · เอกสาร · ลิงก์ · Calendly', '⚙']] as [string, string, number | null, string, string, string][]).map(([k, label, n, c, sub, icon]) => {
+        const on = panel === k;
+        return (
+          <button key={k} onClick={() => setPanel(on ? '' : k)} className="card"
+            style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: 14, cursor: 'pointer', textAlign: 'left', borderColor: on ? c : undefined, boxShadow: on ? `0 0 0 2px ${c}22` : undefined }}>
+            <span style={{ width: 44, height: 44, flex: '0 0 44px', borderRadius: 12, background: c + '18', color: c, display: 'grid', placeItems: 'center', fontSize: 20, fontWeight: 800 }}>{icon}</span>
+            <span style={{ minWidth: 0, flex: 1 }}>
+              <b style={{ display: 'block', fontSize: 14 }}>{label}</b>
+              <span className="mut ell" style={{ display: 'block', fontSize: 12 }}>{sub}</span>
+            </span>
+            {n !== null && <span style={{ fontSize: 28, fontWeight: 800, color: c, lineHeight: 1 }}>{n}</span>}
+            <span className="mut" style={{ fontSize: 12 }}>{on ? '▲' : '▼'}</span>
+          </button>);
+      })}
     </div>
     {panel === 'late' && <section className="card" style={{ gap: 6, padding: '12px 16px' }}>
       {late.length ? late.map(({ u, a }) => <Link key={u.line_user_id} href={`/admin/line/${u.line_user_id}`} className="between" style={{ fontSize: 13, color: 'var(--ink)', gap: 8 }}>
@@ -221,8 +230,8 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
         </div>)) : <span className="mut" style={{ fontSize: 13 }}>ว่าง</span>}
     </section>}
     {panel === 'settings' && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}><RecruitSettings /><FormSheet /><Docs /></div>}
-    {/* All 7 stages side by side (wider than the page column) · drag a card to another stage to move it. */}
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 8, width: 'calc(100vw - 40px)', maxWidth: 1800, marginLeft: 'max(calc(50% - 50vw + 20px), calc(50% - 900px))', paddingBottom: 6 }}>
+    {/* One row per stage (top → bottom) · drag a card onto another row to move it. */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {JOURNEY.map(st => {
         let list = inJourney.filter(u => u.status === st.key);
         list = st.key === 'interview' ? list.sort(interviewOrder)
@@ -232,8 +241,17 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
         return (
           <section key={st.key} onDragOver={e => { e.preventDefault(); setOver(st.key); }} onDragLeave={() => setOver(o => o === st.key ? '' : o)}
             onDrop={e => { e.preventDefault(); setOver(''); const id = e.dataTransfer.getData('text/plain'); const u = users.find(x => x.line_user_id === id); if (u) dropTo(u, st.key); }}
-            style={{ background: over === st.key ? '#E8E6FF' : 'var(--soft)', outline: over === st.key ? '2px dashed var(--blue)' : 'none', borderRadius: 12, padding: 8, display: 'flex', flexDirection: 'column', gap: 6, minHeight: 160, minWidth: 0 }}>
-            <div className="between" style={{ padding: '2px 2px', gap: 4 }}><b style={{ fontSize: 13 }}>{st.no}. {st.title}</b><span className="chip">{total + (st.key === 'applied' ? formRowsNew.length : 0)}</span></div>
+            style={{ background: over === st.key ? '#E8E6FF' : 'var(--soft)', outline: over === st.key ? '2px dashed var(--blue)' : 'none', borderRadius: 14, padding: 12,
+              display: 'grid', gridTemplateColumns: '170px 1fr', gap: 12, alignItems: 'start' }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', position: 'sticky', top: 8 }}>
+              <span style={{ width: 30, height: 30, flex: '0 0 30px', borderRadius: 30, display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: 14,
+                background: total || (st.key === 'applied' && formRowsNew.length) ? 'var(--blue)' : '#E5E5EF', color: total || (st.key === 'applied' && formRowsNew.length) ? '#fff' : '#8A8AA3' }}>{st.no}</span>
+              <div style={{ minWidth: 0 }}>
+                <b style={{ display: 'block', fontSize: 14, lineHeight: 1.25 }}>{st.title}</b>
+                <span className="mut" style={{ fontSize: 12 }}>{total + (st.key === 'applied' ? formRowsNew.length : 0)} คน</span>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8, alignItems: 'start', minWidth: 0 }}>
             {st.key === 'applied' && formRowsNew.map(r => (
               <article key={'f' + r.ts} className="card" style={{ padding: 12, gap: 6, borderStyle: 'dashed' }}>
                 <div style={{ minWidth: 0 }}>
@@ -250,16 +268,17 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
                   <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ปฏิเสธ</button>
                 </div>
               </article>))}
-            {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '4px' }}>ว่าง</span>
+            {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '6px 2px' }}>ว่าง</span>
               : list.map((u, i) => {
                 // Interview column: "นัดแล้ว" first, then "ยังไม่ได้นัดใหม่" (no-show), then "ยังไม่นัด".
                 const grp = (x: U) => x.interview_at ? 'นัดแล้ว' : (x.no_show_count || 0) > 0 ? 'ยังไม่ได้นัดใหม่' : 'ยังไม่นัด';
                 const head = st.key === 'interview' && (i === 0 || grp(list[i - 1]) !== grp(u));
                 return <Fragment key={u.line_user_id}>
-                  {head && <span className="mut" style={{ fontSize: 11, fontWeight: 700, padding: '4px 2px 0' }}>{grp(u)}</span>}
+                  {head && <span className="mut" style={{ fontSize: 11, fontWeight: 700, padding: '4px 2px 0', gridColumn: '1 / -1' }}>{grp(u)}</span>}
                   <JourneyCard u={u} n={st.key === 'interview' ? i + 1 : 0} busy={!!busy} act={act} move={move} reload={reload} />
                 </Fragment>;
               })}
+            </div>
           </section>);
       })}
     </div>
