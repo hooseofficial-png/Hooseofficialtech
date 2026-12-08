@@ -8,7 +8,7 @@ export type RU = {
   trial_sent_at?: string | null; trial_due_at?: string | null; trial_submitted_at?: string | null; trial_url?: string | null;
   offer_sent_at?: string | null; offer_answer?: string | null; offer_scope?: string | null; interview_join_url?: string | null; offer_answered_at?: string | null; rate?: number | null; editor_type?: string | null;
   docs_sent_at?: string | null; docs_submitted_at?: string | null; docs_verified_at?: string | null;
-  welcome_sent_at?: string | null; profile_id?: string | null; clickup_user_id?: number | null; clickup_joined_at?: string | null;
+  welcome_sent_at?: string | null; needs_attention?: boolean; attention_note?: string | null; profile_id?: string | null; clickup_user_id?: number | null; clickup_joined_at?: string | null;
 };
 
 export const JOURNEY = [
@@ -39,7 +39,7 @@ export function subStep(u: RU): string {
       return u.trial_submitted_at ? 'ส่งงานแล้ว · รอตรวจ' : 'รอผู้สมัครส่งงาน';
     case 'offer':
       if (!u.offer_sent_at) return 'รอส่งรายละเอียดงาน';
-      return u.offer_answer === 'talk' ? 'ขอคุยรายละเอียดเพิ่ม' : 'รอผู้สมัครตกลง';
+      return u.offer_answer === 'accepted' ? 'ตอบรับแล้ว · ทีมติดต่อโดยตรง' : u.offer_answer === 'talk' ? 'ขอคุยรายละเอียดเพิ่ม' : 'รอผู้สมัครตอบรับ';
     case 'onboarding':
       if (u.docs_verified_at) return 'ยืนยันแล้ว';
       return u.docs_submitted_at ? 'ส่งเอกสารแล้ว · รอตรวจ' : 'รอผู้สมัครส่งเอกสาร';
@@ -57,7 +57,7 @@ export function teamTurn(u: RU): boolean {
     case 'applied': return true;
     case 'interview': return !!u.interview_done_at || (!!u.interview_at && t(u.interview_at) < Date.now());
     case 'trial': return !u.trial_sent_at || !!u.trial_submitted_at;
-    case 'offer': return !u.offer_sent_at || u.offer_answer === 'talk';
+    case 'offer': return !u.offer_sent_at || !!u.offer_answer;
     case 'onboarding': return !!u.docs_submitted_at && !u.docs_verified_at;
     case 'approved': return !!u.profile_id && !u.clickup_joined_at;
     default: return false;
@@ -69,6 +69,7 @@ export function alerts(u: RU): { level: 'red' | 'amber'; text: string }[] {
   const out: { level: 'red' | 'amber'; text: string }[] = [];
   const since = u.status === 'applied' ? u.applied_at || u.status_changed_at : u.status_changed_at;
   const late = (text: string) => out.push({ level: 'red', text });
+  if (u.needs_attention && (u.attention_note || '').startsWith('รอแอดมินตอบ')) late('รอแอดมินตอบ');
   switch (u.status) {
     case 'applied': if (ago(since) > 2 * D) late('รอตรวจผลงานเกิน 2 วัน'); break;
     case 'interview': if (u.interview_at && !u.interview_done_at && Date.now() - t(u.interview_at) > 2 * H) late('สัมภาษณ์แล้ว ยังไม่บันทึกผล'); break;

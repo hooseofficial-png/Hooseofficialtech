@@ -272,7 +272,7 @@ async function runTool(db: SupabaseClient, u: LineUser, name: string, input: Rec
   }
   if (name === 'ask_team') {
     const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '';
-    const { error } = await db.from('line_users').update({ needs_attention: true, attention_note: 'มีปัญหา · รอทีมตอบ: ' + note, attention_at: new Date().toISOString() }).eq('line_user_id', u.line_user_id);
+    const { error } = await db.from('line_users').update({ needs_attention: true, attention_note: 'รอแอดมินตอบ: ' + note, attention_at: new Date().toISOString() }).eq('line_user_id', u.line_user_id);
     return error ? { error: error.message } : { sent_to_team: true };
   }
   if (name === 'get_my_profile') {
@@ -376,9 +376,9 @@ export function fallbackFor(u: LineUser): { text: string; card: 'welcome' | 'for
   if (u.status === 'interview') return { text: 'ได้รับการนัดหมายของคุณแล้วค่ะ ทีม HOOSE จะพบคุณตามเวลาที่นัดไว้ และแจ้งขั้นตอนถัดไปในแชทนี้ค่ะ', card: null };
   if (u.status === 'trial' && !u.trial_submitted_at) return { text: 'ขั้นตอนตอนนี้: ส่งลิงก์ผลงานทดลองในแชทนี้ แล้วพิมพ์ "เสร็จสิ้น" ค่ะ', card: null };
   if (u.status === 'trial') return { text: 'ได้รับผลงานทดลองแล้วค่ะ ทีม HOOSE กำลังตรวจและจะแจ้งผลในแชทนี้ค่ะ', card: null };
-  if (u.status === 'offer' && !u.offer_sent_at) return { text: 'ผ่านผลงานทดลองแล้วค่ะ ทีม HOOSE จะส่งรายละเอียดงานและเรทราคาให้ในแชทนี้ค่ะ', card: null };
-  if (u.status === 'offer' && !u.offer_answer) return { text: 'ขั้นตอนตอนนี้: กด "ตกลง" หรือ "ขอคุยเพิ่ม" ในการ์ดรายละเอียดงานด้านบนค่ะ', card: null };
-  if (u.status === 'offer') return { text: 'ทีม HOOSE ได้รับเรื่องแล้วและจะติดต่อกลับเรื่องรายละเอียดงานในแชทนี้ค่ะ', card: null };
+  if (u.status === 'offer' && !u.offer_sent_at) return { text: 'ทีมงานได้รีวิวผลงานของท่านแล้ว จะติดต่อท่านภายใน 3 วัน เพื่อพูดคุยรายละเอียด โปรดรอรับรายละเอียดค่ะ', card: null };
+  if (u.status === 'offer' && !u.offer_answer) return { text: 'หากตกลงตามรายละเอียดงานด้านบน กรุณาตอบกลับว่า "ตอบรับ" ทีมงานจะติดต่อท่านโดยตรงค่ะ', card: null };
+  if (u.status === 'offer') return { text: 'ทีมงานจะติดต่อท่านโดยตรงค่ะ', card: null };
   if (u.status === 'onboarding' && u.docs_submitted_at) return { text: 'ได้รับข้อมูลและเอกสารแล้วค่ะ ทีมจะตรวจเอกสารและยืนยันตัวตนภายใน 3 วัน แล้วแจ้งในแชทนี้ค่ะ', card: null };
   if (u.status === 'onboarding') return { text: 'ขั้นตอนตอนนี้: อ่านและเซ็นเอกสาร กรอกแบบฟอร์มข้อมูลส่วนตัวจากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };
   if (u.status === 'approved' && !u.profile_id) return { text: 'ขั้นตอนตอนนี้: ดูวิดีโอวิธีรับงานใน ClickUp แล้วสร้างบัญชี HOOSE จากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { requireAdmin, STATUSES } from '@/lib/admin';
-import { push, signLink, text } from '@/lib/line';
+import { push, signLink, text, type LineMessage } from '@/lib/line';
 import { MEETING_URL, resultCard, withQuickMenu } from '@/lib/line-cards';
 import { docLinks } from '@/lib/line-docs';
 import { formRows, rowPatch } from '@/lib/gform';
@@ -102,7 +102,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   if (b.step === 'offer_send' || b.step === 'offer_resend') {
     const { data: cur } = await db.from('line_users').select('rate, offer_scope, offer_scope_path').eq('line_user_id', params.id).single();
     if (!(b.rate ?? cur?.rate)) return NextResponse.json({ error: 'กรุณาใส่เรทราคาก่อนส่ง' }, { status: 400 });
-    if (!cur?.offer_scope_path && !((b.offer_scope ?? cur?.offer_scope) || '').trim()) return NextResponse.json({ error: 'กรุณาอัปโหลด Workscope (PDF) ก่อนส่ง' }, { status: 400 });
+    if (!cur?.offer_scope_path && !((b.offer_scope ?? cur?.offer_scope) || '').trim()) return NextResponse.json({ error: 'กรุณาใส่รูปแบบการทำงาน (หรือแนบ PDF) ก่อนส่ง' }, { status: 400 });
   }
   if (b.status === 'trial' && !(b.trial_brief || '').trim()) {
     const { data: cur } = await db.from('line_users').select('trial_brief').eq('line_user_id', params.id).single();
@@ -148,9 +148,30 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         ? (await db.storage.from(DOCS_BUCKET).createSignedUrl(u.offer_scope_path, 60 * 24 * 3600)).data?.signedUrl || '' : '';
       const cardMsg = cardStatus ? resultCard(cardStatus, u?.role ?? null, msg, u?.interview_url || '', signLink(params.id), docs, u?.editor_type ?? null,
         { trialBrief: u?.trial_brief || '', trialDue: u?.trial_due_at, rate: u?.rate, scope: u?.offer_scope || '', scopeUrl, links }) : null;
+      if (cardStatus === 'offer') {
+        // Stage 4 is a plain text message: work format + rate, answered with "ตอบรับ" (quick reply).
+        const body = offerText(msg, u?.offer_scope || '', u?.rate ?? null, scopeUrl);
+        await push(params.id, [{ type: 'text', text: body, quickReply: { items: [
+          { type: 'action', action: { type: 'message', label: 'ตอบรับ', text: 'ตอบรับ' } },
+          { type: 'action', action: { type: 'message', label: 'ขอคุยเพิ่ม', text: 'ขอคุยเพิ่ม' } }] } } as unknown as LineMessage]);
+        await db.from('line_messages').insert({ line_user_id: params.id, role: 'assistant', content: `[แอดมิน] ${body}` });
+        sent = true;
+      } else {
       await push(params.id, [withQuickMenu(cardMsg || text(msg), { role: u?.role ?? null, status: u?.status || '', profile_id: u?.profile_id ?? null, survey_done_at: u?.survey_done_at })]); sent = true;
       await db.from('line_messages').insert({ line_user_id: params.id, role: 'assistant', content: `[แอดมิน] ${msg}` });
+      }
     } catch (e) { sendError = (e as Error).message; }
   }
   return NextResponse.json({ ok: true, sent, sendError });
+}
+
+/** Stage 4 message: work format + rate (+ optional PDF), reply "ตอบรับ". */
+function offerText(intro: string, scope: string, rate: number | null, pdf: string) {
+  return [
+    intro,
+    scope ? `รูปแบบการทำงาน:\n${scope}` : '',
+    rate ? `เรทราคา: ${rate.toLocaleString('th-TH')} บาท / ชิ้นงาน` : '',
+    pdf ? `รายละเอียดเพิ่มเติม (PDF): ${pdf}` : '',
+    'หากตกลง กรุณาตอบกลับว่า "ตอบรับ" ในแชทนี้ ทีมงานจะติดต่อท่านโดยตรงค่ะ'
+  ].filter(Boolean).join('\n\n');
 }

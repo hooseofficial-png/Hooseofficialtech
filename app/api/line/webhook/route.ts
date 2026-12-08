@@ -215,6 +215,19 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       return;
     }
 
+    // Stage 4 reply by text: "ตอบรับ" / "ขอคุยเพิ่ม" after the work-detail message.
+    if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer && (OFFER_YES.test(msg) || OFFER_TALK.test(msg))) {
+      await offerAnswer(db, u, OFFER_YES.test(msg) ? 'yes' : 'talk', ev.replyToken, msg);
+      return;
+    }
+    // Applicants after the application: anything that isn't a question (or a step reply handled above) gets no
+    // automatic answer — it is tagged "รอแอดมินตอบ" for the team, so the bot never repeats itself or guesses.
+    if (u.role && !isMember(u) && WAITING_STAGES.includes(u.status) && !isQuestion(msg)) {
+      await db.from('line_messages').insert({ line_user_id: userId, role: 'user', content: msg.slice(0, 4000) });
+      await waitAdmin(db, userId, msg);
+      return;
+    }
+
     await startLoading(userId, 40); // AI answers take longer: extend the animation
     // Two messages in a row (e.g. two questions): the newest one answers all unanswered messages, in order.
     // Not for editor applicants (recruiting chat stays exactly as it is).
@@ -238,9 +251,12 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       console.error('line agent failed', why);
       await db.from('line_users').update({ needs_attention: true, attention_note: 'มีปัญหา · ผู้ช่วยตอบไม่ได้: ' + why.slice(0, 300), attention_at: new Date().toISOString() }).eq('line_user_id', userId);
     }
-    // No real answer: the person got their next step; the team sees the chat flagged on the admin page.
-    if (ans.fallback && !!u.role) await db.from('line_users').update({ needs_attention: true, attention_at: new Date().toISOString(),
-      attention_note: `มีปัญหา · น้องฮูสตอบไม่ได้: "${msg.slice(0, 120)}"` }).eq('line_user_id', userId);
+    // No real answer (or only "the team will reply"): don't guess — tag "รอแอดมินตอบ"; applicants get no auto text at all.
+    const holding = ans.fallback || /จะ(ช่วย)?ตรวจสอบและตอบกลับ|จะตอบกลับในแชทนี้/.test(ans.text);
+    if (holding && !!u.role) {
+      await waitAdmin(db, userId, msg);
+      if (!isMember(u) && WAITING_STAGES.includes(u.status)) return;
+    }
     // One bubble per answer when the assistant answered several questions (separated by a "---" line).
     const parts = ans.text.split(/\n\s*-{3,}\s*\n/).map(x => x.trim()).filter(Boolean);
     let msgs: LineMessage[] = (parts.length > 1 ? parts : splitReply(ans.text)).map(t => text(t));
@@ -395,12 +411,24 @@ async function noRepeat(db: ReturnType<typeof sbAdmin>, u: LineUser, userMsg: st
   const dup = msgs.filter(isText).map(m => (m as { text: string }).text.slice(0, 80)).join(' / ');
   await db.from('line_users').update({ needs_attention: true, attention_at: new Date().toISOString(),
     attention_note: `มีปัญหา · น้องฮูสเกือบส่งข้อความซ้ำ ("${dup}") หลังผู้ใช้พิมพ์ "${userMsg.slice(0, 80)}"` }).eq('line_user_id', u.line_user_id);
+  // Drop the repeat; the team answers instead (tagged "รอแอดมินตอบ"). One holding line at most per 2 days.
+  await waitAdmin(db, u.line_user_id, userMsg);
   const rest = msgs.filter(m => !isText(m));
   if (rest.some(m => m.type === 'text')) return rest;
-  if (!said.has(HOLD)) return [text(HOLD), ...rest];
-  // Never go silent: repeat the person's current step (short, once per message) instead of nothing.
-  const step = fallbackFor(u).text;
-  return step && step !== HOLD ? [text(step), ...rest] : rest;
+  return said.has(HOLD) || /จะ(ช่วย)?ตรวจสอบและตอบกลับ/.test([...said].join(' ')) ? rest : [text(HOLD), ...rest];
+}
+
+const WAITING_STAGES = ['applied', 'interview', 'trial', 'offer', 'onboarding', 'approved'];
+const OFFER_YES = /^\s*(ตอบรับ|ตกลง|รับ(ค่ะ|ครับ)?$|ยืนยัน|โอเค|ok\b|okay)/i;
+const OFFER_TALK = /ขอคุย|คุยเพิ่ม|ต่อรอง|ขอสอบถามเรื่องราคา/;
+/** A real question (vs. "รับทราบครับ", stickers, thanks, chit-chat). */
+function isQuestion(m: string) {
+  return /[?？]|ไหม|มั้ย|มั๊ย|หรือเปล่า|รึเปล่า|หรือยัง|ยังไง|อย่างไร|เมื่อไร|เมื่อไหร่|กี่โมง|กี่วัน|ทำไม|อะไร|ที่ไหน|ตรงไหน|ใคร|ได้ไหม|ได้มั้ย|สอบถาม|ขอถาม|อยากทราบ|อยากรู้|ช่วย.*หน่อย|how|what|when|why|where/i.test(m);
+}
+/** Tag the chat "รอแอดมินตอบ" (shown on the Pipeline and in "ต้องทำตอนนี้"). */
+async function waitAdmin(db: ReturnType<typeof sbAdmin>, userId: string, msg: string) {
+  await db.from('line_users').update({ needs_attention: true, attention_at: new Date().toISOString(),
+    attention_note: `รอแอดมินตอบ: "${msg.slice(0, 120)}"` }).eq('line_user_id', userId);
 }
 
 /** The bot's message before the one the assistant just stored (the assistant logs its own turn first). */
@@ -580,25 +608,17 @@ async function claimEditing(db: ReturnType<typeof sbAdmin>, u: LineUser, callId:
   await reply(replyToken, [r.card]);
 }
 
-/** Price offer card: "ตกลง" → documents step (card sent now) · "ขอคุยเพิ่ม" → the team is flagged. */
-async function offerAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, a: string, replyToken = '') {
+/** Stage 4 answer ("ตอบรับ" text or the old card buttons): accepted → the team contacts them directly · "ขอคุยเพิ่ม" → flag. */
+async function offerAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, a: string, replyToken = '', said = '') {
   const name = u.full_name || u.display_name || '';
   const now = new Date().toISOString();
-  if (u.status !== 'offer' || !u.offer_sent_at) { await reply(replyToken, [text('ข้อเสนอนี้ไม่อยู่ในขั้นตอนปัจจุบันแล้วค่ะ หากมีคำถาม พิมพ์แจ้งทีมได้เลยค่ะ')]); return; }
-  if (a === 'yes') {
-    await db.from('line_users').update({ offer_answer: 'accepted', offer_answered_at: now, status: 'onboarding', status_changed_at: now, docs_sent_at: now, docs_submitted_at: null, docs_verified_at: null }).eq('line_user_id', u.line_user_id);
-    await logEvent(db, u.line_user_id, 'ตกลงรายละเอียดงาน', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
-    await logEvent(db, u.line_user_id, 'ตกลงรายละเอียดงาน → ส่งเอกสาร', 'ส่งการ์ดเอกสารอัตโนมัติ', 'ระบบ', 'stage');
-    const docs = await docLinks(db, u.role);
-    const msg = `ขอบคุณคุณ${name} ที่ตกลงรายละเอียดงานค่ะ ขั้นต่อไปคือส่งข้อมูลส่วนตัวและเอกสาร`;
-    const c = resultCard('onboarding', u.role, msg, '', '', docs, u.editor_type ?? null)!;
-    await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: 'ตกลงรายละเอียดงาน' }, { line_user_id: u.line_user_id, role: 'assistant', content: msg }]);
-    await reply(replyToken, [c]);
-    return;
-  }
-  await db.from('line_users').update({ offer_answer: 'talk', offer_answered_at: now, needs_attention: true, attention_note: 'มีปัญหา · ผู้สมัครขอคุยรายละเอียดงานเพิ่ม', attention_at: now }).eq('line_user_id', u.line_user_id);
-  await logEvent(db, u.line_user_id, 'ขอคุยเรื่องราคา', '', 'ผู้สมัคร', 'candidate');
-  const out = `รับทราบค่ะ ทีม HOOSE จะติดต่อคุณ${name} เรื่องรายละเอียดงานในแชทนี้โดยเร็วค่ะ`;
-  await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: 'ขอคุยเรื่องราคาเพิ่ม' }, { line_user_id: u.line_user_id, role: 'assistant', content: out }]);
+  if (u.status !== 'offer' || !u.offer_sent_at) { await waitAdmin(db, u.line_user_id, said || a); return; }
+  const yes = a === 'yes';
+  await db.from('line_users').update({ offer_answer: yes ? 'accepted' : 'talk', offer_answered_at: now, needs_attention: true, attention_at: now,
+    attention_note: yes ? 'ตอบรับรายละเอียดงานแล้ว · ทีมติดต่อผู้สมัครโดยตรง' : 'รอแอดมินตอบ: ผู้สมัครขอคุยรายละเอียดงานเพิ่ม' }).eq('line_user_id', u.line_user_id);
+  await logEvent(db, u.line_user_id, yes ? 'ตอบรับรายละเอียดงาน' : 'ขอคุยรายละเอียดเพิ่ม', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
+  const out = yes ? `ขอบคุณคุณ${name} ที่ตอบรับค่ะ ทีมงานจะติดต่อท่านโดยตรงเพื่อดำเนินการขั้นต่อไปค่ะ`
+    : `รับทราบค่ะ ทีมงานจะติดต่อคุณ${name} เพื่อคุยรายละเอียดเพิ่มเติมโดยตรงค่ะ`;
+  await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: said || (yes ? 'ตอบรับ' : 'ขอคุยเพิ่ม') }, { line_user_id: u.line_user_id, role: 'assistant', content: out }]);
   await reply(replyToken, [text(out)]);
 }

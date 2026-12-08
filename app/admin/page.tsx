@@ -26,7 +26,7 @@ export default function AdminHome() {
           <Tile label="โปรเจกต์ตัดเลยกำหนด" value={e?.overdue ?? '–'} sub={`ใกล้ส่งใน 3 วัน ${e?.dueSoon ?? '–'}`} hot={!!e?.overdue} href="/admin/editing" />
           <Tile label="Open Call รอส่ง" value={s.production.openCallsQueued} sub={`ตำแหน่งที่ยังว่าง ${s.production.openPositions}`} hot={s.production.openCallsQueued > 0} href="/admin/production" />
           <Tile label="ผลงานรอตรวจ" value={s.recruiting.waiting} sub="ผู้สมัครใหม่จาก LINE" hot={s.recruiting.waiting > 0} href="/admin/line" />
-          <Tile label="รอทีมตอบในแชท" value={s.recruiting.attention} sub="คำถามที่น้องฮูสส่งต่อ · กดดูรายชื่อ" hot={s.recruiting.attention > 0} href="/admin/line?f=attention" />
+          <Tile label="รอแอดมินตอบ" value={s.recruiting.attention} sub="คำถามที่น้องฮูสส่งต่อ · กดดูรายชื่อ" hot={s.recruiting.attention > 0} href="/admin/line?f=attention" />
         </Grid>
         {e?.error && <div className="notice"><span>เชื่อม ClickUp ไม่สำเร็จ: {e.error}</span></div>}
 

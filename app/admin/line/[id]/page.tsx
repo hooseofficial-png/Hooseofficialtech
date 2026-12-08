@@ -67,7 +67,7 @@ export default function LineApplicant({ params }: { params: { id: string } }) {
       </section>
 
       {u.needs_attention && (
-        <div className="notice" role="status"><span>{/^มีปัญหา/.test(u.attention_note) ? '' : 'รอทีมตอบ: '}{u.attention_note}</span>
+        <div className="notice" role="status"><span>{u.attention_note}</span>
           <button className="btn sm" disabled={busy} onClick={() => save({ resolve: true }, 'ปิดเรื่องแล้ว')}>ตอบแล้ว</button></div>
       )}
       <div className="notice" role="status" style={{ background: u.bot_paused ? '#EEF0FF' : undefined }}>
@@ -135,7 +135,7 @@ export default function LineApplicant({ params }: { params: { id: string } }) {
         <textarea className="in-t" style={{ height: 80, padding: 10 }} value={msg} onChange={e => setMsg(e.target.value)} placeholder="พิมพ์ข้อความ…" />
         <div className="row" style={{ gap: 8 }}>
           <button className="btn p sm" disabled={busy || !msg.trim()} onClick={async () => { await save({ notify: msg, ...(u.needs_attention ? { resolve: true } : {}) }, 'ส่งแล้ว'); setMsg(''); }}>ส่งทาง LINE</button>
-          {u.needs_attention && <span className="mut" style={{ fontSize: 12 }}>ส่งแล้วจะปิดเรื่อง “รอทีมตอบ” ให้อัตโนมัติ</span>}
+          {u.needs_attention && <span className="mut" style={{ fontSize: 12 }}>ส่งแล้วจะปิดแท็ก “รอแอดมินตอบ” ให้อัตโนมัติ</span>}
         </div>
       </section>
 
