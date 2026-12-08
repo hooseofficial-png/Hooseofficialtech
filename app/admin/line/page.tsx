@@ -241,28 +241,25 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
             </div>
             {list.length === 0 && !(st.key === 'applied' && formRowsNew.length) ? <span className="mut" style={{ fontSize: 12, padding: '10px 14px' }}>ว่าง · ลากชื่อมาวางที่นี่ได้</span> :
             <div className="tblw"><table className="tbl" style={{ tableLayout: 'fixed' }}>
-              <colgroup><col style={{ width: 40 }} /><col style={{ width: '24%' }} /><col style={{ width: '22%' }} /><col style={{ width: '15%' }} /><col style={{ width: 110 }} /><col /></colgroup>
-              <thead><tr><th>#</th><th>ผู้สมัคร</th><th>สถานะ</th><th>{st.key === 'interview' ? 'เวลานัด' : 'เข้าขั้นนี้'}</th><th>ลิงก์</th><th>ดำเนินการ</th></tr></thead>
+              <colgroup><col style={{ width: 36 }} /><col style={{ width: '34%' }} /><col style={{ width: '28%' }} /><col /></colgroup>
               <tbody>
                 {st.key === 'applied' && formRowsNew.map(r => {
                   const id = r.matched?.id || suggest(r);
                   return <tr key={'f' + r.ts}>
                     <td className="mut">–</td>
-                    <td><b className="ell" style={{ display: 'block' }}>{r.name || r.email || 'ไม่ทราบชื่อ'}</b><span className="mut" style={{ fontSize: 11 }}>Google Form</span></td>
-                    <td style={{ fontSize: 12 }}>{id ? 'รอยืนยันผลงาน' : <span className="mut">ยังไม่เจอแชท LINE{r.mailed ? ` · อีเมล ${r.mailed} ครั้ง` : ''}</span>}</td>
-                    <td className="mut" style={{ fontSize: 12 }}>{fmt(new Date(r.ts).toISOString())}</td>
-                    <td>{/^https?:/.test(r.portfolio) && <a href={r.portfolio} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600, fontSize: 12 }}>ผลงาน</a>}</td>
-                    <td><div className="row w" style={{ gap: 6 }}>
-                      {id ? <button className="btn p sm" disabled={!!busy} onClick={() => confirmForm(r)}>✓ ยืนยันผลงาน</button>
+                    <td><b className="ell" style={{ display: 'block' }}>{r.name || r.email || 'ไม่ทราบชื่อ'}</b></td>
+                    <td style={{ fontSize: 12 }} className={id ? '' : 'mut'}>{id ? 'รอยืนยันผลงาน' : 'ยังไม่เจอแชท LINE'}</td>
+                    <td><div className="row w" style={{ gap: 6, justifyContent: 'flex-end' }}>
+                      {id ? <button className="btn p sm" disabled={!!busy} onClick={() => confirmForm(r)}>ผ่าน</button>
                         : <button className="btn sm" disabled={!!busy} onClick={() => followUp(r)}>Follow up</button>}
-                      <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ปฏิเสธ</button></div></td>
+                      <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ไม่ผ่าน</button></div></td>
                   </tr>;
                 })}
                 {list.map((u, i) => {
                   const grp = (x: U) => x.interview_at ? 'นัดแล้ว' : (x.no_show_count || 0) > 0 ? 'ยังไม่ได้นัดใหม่' : 'ยังไม่นัด';
                   const head = st.key === 'interview' && (i === 0 || grp(list[i - 1]) !== grp(u));
                   return <Fragment key={u.line_user_id}>
-                    {head && <tr><td colSpan={6} style={{ background: '#FAFAFD', fontSize: 11, fontWeight: 700, color: 'var(--mut)', padding: '6px 8px' }}>{grp(u)}</td></tr>}
+                    {head && <tr><td colSpan={4} style={{ background: '#FAFAFD', fontSize: 11, fontWeight: 700, color: 'var(--mut)', padding: '6px 8px' }}>{grp(u)}</td></tr>}
                     <JourneyRow u={u} n={i + 1} busy={!!busy} act={act} move={move} />
                   </Fragment>;
                 })}
@@ -303,56 +300,66 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
     if (!brief.trim()) { toast('ใส่โจทย์งานทดลองก่อน'); return; }
     act(u, { status: 'trial', trial_brief: brief, trial_due_at: fromLocalInput(due), notify: NOTIFY.trial(name, u.role) }, 'ส่งผลงานทดลอง');
   };
-  const when = u.status === 'interview' ? (u.interview_at ? thTime(u.interview_at) : '–') : fmt(u.status === 'applied' ? u.applied_at : u.status_changed_at);
-  let actions: React.ReactNode = null;
-  if (u.status === 'applied') actions = <>{B('✓ อนุมัติ', () => move(u, 'interview', 'อนุมัติ → นัดสัมภาษณ์'), true)}{no('ปฏิเสธ')}</>;
-  if (u.status === 'interview') actions = <>
-    {B('✓ เสร็จสิ้น พร้อมส่งผลงานทดลอง', () => setForm(form === 'trial' ? '' : 'trial'), true)}
-    {u.interview_at && t0(u.interview_at) < Date.now()
-      ? B('ไม่มาตามนัด', () => act(u, { step: 'no_show', notify: NOTIFY.no_show(name) }, 'ส่งลิงก์นัดใหม่', `${name} ไม่มาตามนัด · ส่งลิงก์นัดใหม่ทาง LINE?`))
-      : B(u.interview_at ? 'แก้เวลา' : 'ใส่เวลา', () => setForm(form === 'time' ? '' : 'time'))}
-    {no()}</>;
-  if (u.status === 'trial') actions = <>{B('✓ อนุมัติ', () => move(u, 'offer', 'อนุมัติผลงานทดลอง', {}, `อนุมัติผลงานทดลองของ ${name} และแจ้งว่าทีมจะติดต่อภายใน 3 วัน?`), true)}{no('ปฏิเสธ')}</>;
-  if (u.status === 'offer') actions = <>
-    {u.offer_sent_at && u.offer_answer !== 'talk' && B(u.offer_answer === 'accepted' ? '✓ ส่งเอกสาร' : 'แก้ / ส่งใหม่', u.offer_answer === 'accepted'
-      ? () => move(u, 'onboarding', 'ส่งเอกสาร', {}, `${name} ตอบรับแล้ว · ส่งเอกสารและแบบฟอร์มข้อมูลทาง LINE?`)
-      : () => setForm(form === 'offer' ? '' : 'offer'), u.offer_answer === 'accepted')}
-    {no('ยกเลิก')}</>;
-  if (u.status === 'onboarding') actions = <>
-    {B('✓ ยืนยันตัวตน · เสร็จสิ้น', () => move(u, 'approved', 'ยืนยันตัวตน · ส่งการ์ดต้อนรับ', {}, `เอกสารของ ${name} ครบ ยืนยันตัวตน และส่งการ์ดต้อนรับ?`), true)}
-    {B('ขอเอกสารเพิ่ม', () => act(u, { step: 'docs_more', notify: NOTIFY.docs_more(name) }, 'ขอเอกสารเพิ่ม', `ขอเอกสารเพิ่มจาก ${name}?`))}</>;
-  if (u.status === 'approved') actions = <>
-    {B('✓ เข้า ClickUp แล้ว', () => move(u, 'active', 'พร้อมรับงาน', {}, `เพิ่ม ${name} เข้า ClickUp แล้ว และแจ้งว่าพร้อมรับงาน?`), true)}
-    {B('ส่งการ์ดซ้ำ', () => act(u, { step: 'welcome_resend', notify: NOTIFY.approved(name, u.role) }, 'ส่งการ์ดต้อนรับซ้ำ'))}</>;
+  const [open, setOpen] = useState(false);
+  const when = u.status === 'interview' ? (u.interview_at ? 'นัด ' + thTime(u.interview_at) : 'ยังไม่นัดเวลา') : 'เข้าขั้นนี้ ' + fmt(u.status === 'applied' ? u.applied_at : u.status_changed_at);
+  const expand = (f: typeof form) => { setOpen(true); setForm(f); };
+  // "ผ่าน" = this stage's next step (opens a form when the step needs input).
+  const pass = () => {
+    if (u.status === 'applied') move(u, 'interview', 'ผ่าน → นัดสัมภาษณ์', {}, `${name} ผ่านการตรวจผลงาน · ส่งการ์ดนัดสัมภาษณ์ทาง LINE?`);
+    else if (u.status === 'interview') expand('trial');
+    else if (u.status === 'trial') move(u, 'offer', 'ผ่านผลงานทดลอง', {}, `${name} ผ่านผลงานทดลอง · แจ้งว่าทีมจะติดต่อภายใน 3 วัน?`);
+    else if (u.status === 'offer') { if (u.offer_answer === 'accepted') move(u, 'onboarding', 'ส่งเอกสาร', {}, `${name} ตอบรับแล้ว · ส่งเอกสารทาง LINE?`); else expand('offer'); }
+    else if (u.status === 'onboarding') move(u, 'approved', 'ยืนยันตัวตน · ส่งการ์ดต้อนรับ', {}, `เอกสารของ ${name} ครบ ยืนยันตัวตน และส่งการ์ดต้อนรับ?`);
+    else if (u.status === 'approved') move(u, 'active', 'พร้อมรับงาน', {}, `เพิ่ม ${name} เข้า ClickUp แล้ว และแจ้งว่าพร้อมรับงาน?`);
+  };
+  const noShow = u.status === 'interview' && !!u.interview_at && t0(u.interview_at) < Date.now();
+  const lnk = (href: string, label: string) => <a href={href} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600 }}>{label}</a>;
+  const noShowBtn = () => B('ไม่มาตามนัด', () => act(u, { step: 'no_show', notify: NOTIFY.no_show(name) }, 'ส่งลิงก์นัดใหม่', `${name} ไม่มาตามนัด · ส่งลิงก์นัดใหม่ทาง LINE?`));
   return <>
-    <tr draggable onDragStart={e => { e.dataTransfer.setData('text/plain', u.line_user_id); e.dataTransfer.effectAllowed = 'move'; }} style={{ cursor: 'grab', background: a.length ? '#FFF6F6' : undefined }}>
+    <tr draggable onDragStart={e => { e.dataTransfer.setData('text/plain', u.line_user_id); e.dataTransfer.effectAllowed = 'move'; }}
+      onClick={() => setOpen(!open)} style={{ cursor: 'pointer', background: a.length ? '#FFF6F6' : open ? '#FAFAFD' : undefined }}>
       <td style={{ color: 'var(--blue)', fontWeight: 700 }}>{n}</td>
-      <td><Link href={`/admin/line/${u.line_user_id}`} className="row" style={{ gap: 8, color: 'var(--ink)', minWidth: 0 }}>
-        {u.picture_url ? <img src={u.picture_url} alt="" className="av" style={{ objectFit: 'cover', width: 24, height: 24, flex: '0 0 24px' }} /> : <span className="av" style={{ width: 24, height: 24, flex: '0 0 24px' }}>{name[0]}</span>}
-        <b className="ell">{name}</b></Link></td>
+      <td><span className="row" style={{ gap: 8, minWidth: 0 }}>
+        {u.picture_url ? <img src={u.picture_url} alt="" className="av" style={{ objectFit: 'cover', width: 26, height: 26, flex: '0 0 26px' }} /> : <span className="av" style={{ width: 26, height: 26, flex: '0 0 26px' }}>{name[0]}</span>}
+        <b className="ell">{name}</b></span></td>
       <td style={{ fontSize: 12 }}>{a.length ? <span style={{ color: '#E5484D', fontWeight: 600 }}>{a[0].text}</span> : subStep(u)}</td>
-      <td className="mut" style={{ fontSize: 12 }}>{when}</td>
-      <td style={{ fontSize: 12 }}><span className="row" style={{ gap: 8 }}>
-        {u.portfolio_url && <a href={u.portfolio_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600 }}>ผลงาน</a>}
-        {u.trial_url && <a href={u.trial_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600 }}>ทดลอง</a>}
-        {u.status === 'interview' && u.interview_join_url && <a href={u.interview_join_url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', fontWeight: 600 }}>Meet</a>}</span></td>
-      <td><div className="row w" style={{ gap: 6 }}>{actions}</div></td>
+      <td onClick={e => e.stopPropagation()}><div className="row w" style={{ gap: 6, justifyContent: 'flex-end' }}>
+        {u.status !== 'active' && B('ผ่าน', pass, true)}
+        {noShow && noShowBtn()}
+        {u.status !== 'active' && no('ไม่ผ่าน')}</div></td>
     </tr>
-    {form && <tr><td /><td colSpan={5} style={{ background: '#FAFAFD' }}>
-      {form === 'time' && <div className="row w" style={{ gap: 6 }}>
-        <input type="datetime-local" className="in-t" style={{ maxWidth: 220 }} value={iv} onChange={e => setIv(e.target.value)} />
-        <input className="in-t" style={{ maxWidth: 320 }} placeholder="ลิงก์ Google Meet" value={meet} onChange={e => setMeet(e.target.value)} />
-        {B('บันทึก', () => { act(u, { interview_at: fromLocalInput(iv), interview_join_url: meet, step: 'interview_time' }, 'บันทึกเวลานัด'); setForm(''); }, true, !iv)}</div>}
-      {form === 'trial' && <div className="row w" style={{ gap: 6, alignItems: 'flex-start' }}>
-        <textarea className="in-t" rows={2} style={{ flex: '1 1 320px' }} value={brief} onChange={e => setBrief(e.target.value)} placeholder="โจทย์ผลงานทดลอง + ลิงก์ฟุตเทจ" />
-        <input type="datetime-local" className="in-t" style={{ maxWidth: 220 }} value={due} onChange={e => setDue(e.target.value)} title="กำหนดส่ง" />
-        {B('ส่งโจทย์ทาง LINE', sendTrial, true)}</div>}
-      {form === 'offer' && <div className="row w" style={{ gap: 6, alignItems: 'flex-start' }}>
-        <textarea className="in-t" rows={3} style={{ flex: '1 1 340px' }} value={scope} onChange={e => setScope(e.target.value)} placeholder="รูปแบบการทำงาน เช่น ตัดคลิปสั้น 15–60 วิ · 4 คลิป/สัปดาห์ · ส่งภายใน 48 ชม. · แก้ไขได้ 2 ครั้ง" />
-        <input className="in-t" style={{ maxWidth: 160 }} inputMode="numeric" value={rate} onChange={e => setRate(e.target.value.replace(/\D/g, ''))} placeholder="เรท (บาท/ชิ้น)" />
-        <label className="btn sm ghost" style={{ cursor: 'pointer' }}>{pdf || u.offer_scope_path ? '✓ PDF แนบแล้ว' : '+ แนบ PDF'}<input type="file" accept="application/pdf" hidden onChange={e => uploadScope(e.target.files?.[0])} /></label>
-        {B('ส่งเป็นข้อความ LINE', () => act(u, { step: u.offer_sent_at ? 'offer_resend' : 'offer_send', offer_scope: scope, rate: Number(rate), notify: NOTIFY.offer_send(name) }, 'ส่งรายละเอียดงาน',
-          `ส่งรูปแบบการทำงาน + เรท ${Number(rate).toLocaleString('th-TH')} บาท/ชิ้น ให้ ${name} ทาง LINE?`), true, !rate || !scope.trim())}</div>}
+    {open && <tr><td /><td colSpan={3} style={{ background: '#FAFAFD' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
+        <div className="row w" style={{ gap: 12 }}>
+          <span className="mut">{when}</span>
+          <Link href={`/admin/line/${u.line_user_id}`} style={{ color: 'var(--blue)', fontWeight: 600 }}>รายละเอียด + แชท</Link>
+          {u.portfolio_url && lnk(u.portfolio_url, 'ผลงาน')}
+          {u.trial_url && lnk(u.trial_url, 'งานทดลอง')}
+          {u.status === 'interview' && u.interview_join_url && lnk(u.interview_join_url, 'Google Meet')}
+          {u.status === 'offer' && u.offer_sent_at && <span className="mut">ส่งรายละเอียดแล้ว · {u.rate?.toLocaleString('th-TH')} บาท/ชิ้น</span>}
+        </div>
+        <div className="row w" style={{ gap: 6 }}>
+          {u.status === 'interview' && B(u.interview_at ? 'แก้เวลา / Meet' : 'ใส่เวลานัด', () => setForm(form === 'time' ? '' : 'time'))}
+          {u.status === 'interview' && !noShow && !!u.interview_at && noShowBtn()}
+          {u.status === 'offer' && B(u.offer_sent_at ? 'แก้ / ส่งรายละเอียดใหม่' : 'กรอกรายละเอียดงาน', () => setForm(form === 'offer' ? '' : 'offer'))}
+          {u.status === 'onboarding' && B('ขอเอกสารเพิ่ม', () => act(u, { step: 'docs_more', notify: NOTIFY.docs_more(name) }, 'ขอเอกสารเพิ่ม', `ขอเอกสารเพิ่มจาก ${name}?`))}
+          {u.status === 'approved' && B('ส่งการ์ดต้อนรับซ้ำ', () => act(u, { step: 'welcome_resend', notify: NOTIFY.approved(name, u.role) }, 'ส่งการ์ดต้อนรับซ้ำ'))}
+        </div>
+        {form === 'time' && <div className="row w" style={{ gap: 6 }}>
+          <input type="datetime-local" className="in-t" style={{ maxWidth: 220 }} value={iv} onChange={e => setIv(e.target.value)} />
+          <input className="in-t" style={{ maxWidth: 320 }} placeholder="ลิงก์ Google Meet" value={meet} onChange={e => setMeet(e.target.value)} />
+          {B('บันทึก', () => { act(u, { interview_at: fromLocalInput(iv), interview_join_url: meet, step: 'interview_time' }, 'บันทึกเวลานัด'); setForm(''); }, true, !iv)}</div>}
+        {form === 'trial' && <div className="row w" style={{ gap: 6, alignItems: 'flex-start' }}>
+          <textarea className="in-t" rows={2} style={{ flex: '1 1 320px' }} value={brief} onChange={e => setBrief(e.target.value)} placeholder="โจทย์ผลงานทดลอง + ลิงก์ฟุตเทจ" />
+          <input type="datetime-local" className="in-t" style={{ maxWidth: 220 }} value={due} onChange={e => setDue(e.target.value)} title="กำหนดส่ง" />
+          {B('ส่งโจทย์ทาง LINE', sendTrial, true)}</div>}
+        {form === 'offer' && <div className="row w" style={{ gap: 6, alignItems: 'flex-start' }}>
+          <textarea className="in-t" rows={3} style={{ flex: '1 1 340px' }} value={scope} onChange={e => setScope(e.target.value)} placeholder="รูปแบบการทำงาน เช่น ตัดคลิปสั้น 15–60 วิ · 4 คลิป/สัปดาห์ · ส่งภายใน 48 ชม." />
+          <input className="in-t" style={{ maxWidth: 160 }} inputMode="numeric" value={rate} onChange={e => setRate(e.target.value.replace(/\D/g, ''))} placeholder="เรท (บาท/ชิ้น)" />
+          <label className="btn sm ghost" style={{ cursor: 'pointer' }}>{pdf || u.offer_scope_path ? '✓ PDF แนบแล้ว' : '+ แนบ PDF'}<input type="file" accept="application/pdf" hidden onChange={e => uploadScope(e.target.files?.[0])} /></label>
+          {B('ส่งเป็นข้อความ LINE', () => act(u, { step: u.offer_sent_at ? 'offer_resend' : 'offer_send', offer_scope: scope, rate: Number(rate), notify: NOTIFY.offer_send(name) }, 'ส่งรายละเอียดงาน',
+            `ส่งรูปแบบการทำงาน + เรท ${Number(rate).toLocaleString('th-TH')} บาท/ชิ้น ให้ ${name} ทาง LINE?`), true, !rate || !scope.trim())}</div>}
+      </div>
     </td></tr>}
   </>;
 }
