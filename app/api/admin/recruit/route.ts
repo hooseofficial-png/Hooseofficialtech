@@ -5,7 +5,7 @@ import { getSetting, setSetting } from '@/lib/settings';
 import { push, type LineMessage } from '@/lib/line';
 import { OFFER_QUICK, createLetter, offerMessage } from '@/lib/letter-pdf';
 import { DEFAULT_LETTER, LETTER_KEY } from '@/lib/offer-letter';
-import { LINK_KEYS, calendlyConfigured, recruitLinks, syncCalendly } from '@/lib/recruit-server';
+import { logEvent, LINK_KEYS, calendlyConfigured, recruitLinks, syncCalendly } from '@/lib/recruit-server';
 
 // Admin · recruiting journey settings: the links sent in the welcome step, Calendly status, and a manual Calendly sync.
 export const runtime = 'nodejs';
@@ -22,7 +22,23 @@ export async function POST(req: Request) {
   const db = sbAdmin();
   const cron = req.headers.get('x-cron-key'); const key = cron ? await getSetting(db, 'cron_key') : '';
   if (!(cron && key && cron === key) && !(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const b = await req.json().catch(() => ({})) as { links?: Record<string, string>; sync?: boolean; letter?: string; testLetter?: string; forUser?: string };
+  const b = await req.json().catch(() => ({})) as { links?: Record<string, string>; sync?: boolean; letter?: string; testLetter?: string; forUser?: string; sendOffer?: string };
+  if (b.sendOffer) {
+    // Real stage-4 send (used by a scheduled job): Official Letter PDF + message to the applicant.
+    if (!/^U[0-9a-f]{32}$/.test(b.sendOffer)) return NextResponse.json({ error: 'bad id' }, { status: 400 });
+    const { data: c } = await db.from('line_users').select('full_name, display_name, status, rate, offer_sent_at').eq('line_user_id', b.sendOffer).maybeSingle();
+    if (!c || c.status !== 'offer') return NextResponse.json({ error: 'ผู้สมัครไม่ได้อยู่ขั้น 4 แล้ว' }, { status: 409 });
+    if (!c.rate) return NextResponse.json({ error: 'ยังไม่มีเรทราคา' }, { status: 400 });
+    if (c.offer_sent_at) return NextResponse.json({ ok: true, already: true });
+    const letter = await createLetter(db, b.sendOffer);
+    const body = offerMessage(c.full_name || c.display_name || '', letter.url);
+    await push(b.sendOffer, [{ type: 'text', text: body, quickReply: OFFER_QUICK } as unknown as LineMessage]);
+    const now = new Date().toISOString();
+    await db.from('line_users').update({ offer_sent_at: now, offer_answer: null, offer_answered_at: null }).eq('line_user_id', b.sendOffer);
+    await db.from('line_messages').insert({ line_user_id: b.sendOffer, role: 'assistant', content: `[แอดมิน] ${body}` });
+    await logEvent(db, b.sendOffer, 'ส่ง Official Letter (PDF) · ตั้งเวลาส่ง', letter.no, 'ระบบ (ตั้งเวลา)');
+    return NextResponse.json({ ok: true, url: letter.url });
+  }
   if (b.testLetter && b.forUser) {
     // Preview an applicant's real letter (their name, type, rate, scope) — sent only to the admin's own LINE.
     if (!/^U[0-9a-f]{32}$/.test(b.testLetter) || !/^U[0-9a-f]{32}$/.test(b.forUser)) return NextResponse.json({ error: 'bad id' }, { status: 400 });
