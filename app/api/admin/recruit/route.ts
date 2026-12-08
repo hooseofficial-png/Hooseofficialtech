@@ -32,8 +32,10 @@ export async function POST(req: Request) {
     const letter = await createLetter(db, b.testLetter, { test: true });
     const body = [`[ทดสอบ] ขอแสดงความยินดีด้วยค่ะคุณ${name} 🎉 ทีม HOOSE ขอส่งหนังสือแจ้งผลการคัดเลือกและข้อเสนอการร่วมงานให้ท่านพิจารณาค่ะ`,
       `📄 หนังสือข้อเสนอการร่วมงาน HOOSE (PDF)\n${letter.url}`,
-      'กรุณาตอบกลับในแชทนี้ว่า "ตอบรับ" หรือ "ปฏิเสธ" ค่ะ'].join('\n\n');
-    await push(b.testLetter, [text(body)]);
+      'กรุณาตอบกลับในแชทนี้ว่า "ตกลง" หรือ "ปฏิเสธ" ค่ะ'].join('\n\n');
+    await push(b.testLetter, [{ type: 'text', text: body, quickReply: { items: [
+      { type: 'action', action: { type: 'message', label: 'ตกลง', text: 'ตกลง' } },
+      { type: 'action', action: { type: 'message', label: 'ปฏิเสธ', text: 'ปฏิเสธ' } }] } }]);
     return NextResponse.json({ ok: true, url: letter.url });
   }
   if (b.sync) return NextResponse.json(await syncCalendly(db));

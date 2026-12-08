@@ -25,7 +25,7 @@ footer { position: fixed; bottom: 0; left: 0; right: 0; font-size: 11px; color: 
 </style></head><body>
 <header><img src="${SITE}/hoose-logo.png" alt="HOOSE"><div class="meta"><b>HOOSE Official</b><br>เลขที่ ${esc(no)}<br>วันที่ ${esc(dateTh)}</div></header>
 <div class="body">${esc(body)}</div>
-<footer>HOOSE Official · ตอบรับหรือปฏิเสธข้อเสนอ โดยพิมพ์ “ตอบรับ” หรือ “ปฏิเสธ” ในแชท LINE Hoose.team</footer>
+<footer>HOOSE Official · ตอบข้อเสนอ โดยพิมพ์ “ตกลง” หรือ “ปฏิเสธ” ในแชท LINE Hoose.team</footer>
 </body></html>`;
 }
 

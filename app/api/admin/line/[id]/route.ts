@@ -155,7 +155,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         const letter = await createLetter(db, params.id);
         const body = offerText(msg, letter.url, scopeUrl);
         await push(params.id, [{ type: 'text', text: body, quickReply: { items: [
-          { type: 'action', action: { type: 'message', label: 'ตอบรับ', text: 'ตอบรับ' } },
+          { type: 'action', action: { type: 'message', label: 'ตกลง', text: 'ตกลง' } },
           { type: 'action', action: { type: 'message', label: 'ปฏิเสธ', text: 'ปฏิเสธ' } }] } } as unknown as LineMessage]);
         await db.from('line_messages').insert({ line_user_id: params.id, role: 'assistant', content: `[แอดมิน] ${body}` });
         await logEvent(db, params.id, 'ส่ง Official Letter (PDF)', letter.no, actor);
@@ -175,6 +175,6 @@ function offerText(intro: string, letterUrl: string, pdf: string) {
     intro,
     `📄 หนังสือข้อเสนอการร่วมงาน HOOSE (PDF)\n${letterUrl}`,
     pdf ? `📎 รายละเอียดงานเพิ่มเติม (PDF)\n${pdf}` : '',
-    'กรุณาตอบกลับในแชทนี้ว่า "ตอบรับ" หรือ "ปฏิเสธ" ค่ะ'
+    'กรุณาตอบกลับในแชทนี้ว่า "ตกลง" หรือ "ปฏิเสธ" ค่ะ'
   ].filter(Boolean).join('\n\n');
 }

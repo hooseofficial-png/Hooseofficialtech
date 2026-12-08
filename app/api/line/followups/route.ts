@@ -83,7 +83,7 @@ function reAsk(u: U, name: string, lastBot = '', formSeen: boolean | null = null
   }
   if (u.status === 'interview' && !u.interview_booked_at) return `กรุณากดปุ่ม "เลือกเวลานัดสัมภาษณ์" ในการ์ดด้านบน เมื่อนัดแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   if (u.status === 'trial' && u.trial_sent_at && !u.trial_submitted_at) return `กรุณาส่งลิงก์ผลงานทดลองในแชทนี้ เมื่อส่งครบแล้วกรุณาพิมพ์ "เสร็จสิ้น" ค่ะ`;
-  if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer) return `หากตกลงตามรายละเอียดงาน กรุณาตอบกลับว่า "ตอบรับ" ในแชทนี้ค่ะ`;
+  if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer) return `กรุณาตอบกลับในแชทนี้ว่า "ตกลง" หรือ "ปฏิเสธ" ค่ะ`;
   if (u.status === 'onboarding' && !u.docs_submitted_at) return `กรุณาอ่านและเซ็นเอกสาร กรอกแบบฟอร์มข้อมูลส่วนตัว เมื่อเสร็จแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   if (u.status === 'approved' && !u.profile_id) return `กรุณากดปุ่ม "สร้างบัญชี / เข้าสู่ระบบ HOOSE" ในการ์ดด้านบน เมื่อเสร็จแล้วกรุณาพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ`;
   return '';

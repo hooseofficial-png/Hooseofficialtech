@@ -377,7 +377,7 @@ export function fallbackFor(u: LineUser): { text: string; card: 'welcome' | 'for
   if (u.status === 'trial' && !u.trial_submitted_at) return { text: 'ขั้นตอนตอนนี้: ส่งลิงก์ผลงานทดลองในแชทนี้ แล้วพิมพ์ "เสร็จสิ้น" ค่ะ', card: null };
   if (u.status === 'trial') return { text: 'ได้รับผลงานทดลองแล้วค่ะ ทีม HOOSE กำลังตรวจและจะแจ้งผลในแชทนี้ค่ะ', card: null };
   if (u.status === 'offer' && !u.offer_sent_at) return { text: 'ทีมงานได้รีวิวผลงานของท่านแล้ว จะติดต่อท่านภายใน 3 วัน เพื่อพูดคุยรายละเอียด โปรดรอรับรายละเอียดค่ะ', card: null };
-  if (u.status === 'offer' && !u.offer_answer) return { text: 'หากตกลงตามรายละเอียดงานด้านบน กรุณาตอบกลับว่า "ตอบรับ" ทีมงานจะติดต่อท่านโดยตรงค่ะ', card: null };
+  if (u.status === 'offer' && !u.offer_answer) return { text: 'กรุณาตอบกลับในแชทนี้ว่า "ตกลง" หรือ "ปฏิเสธ" ค่ะ', card: null };
   if (u.status === 'offer') return { text: 'ทีมงานจะติดต่อท่านโดยตรงค่ะ', card: null };
   if (u.status === 'onboarding' && u.docs_submitted_at) return { text: 'ได้รับข้อมูลและเอกสารแล้วค่ะ ทีมจะตรวจเอกสารและยืนยันตัวตนภายใน 3 วัน แล้วแจ้งในแชทนี้ค่ะ', card: null };
   if (u.status === 'onboarding') return { text: 'ขั้นตอนตอนนี้: อ่านและเซ็นเอกสาร กรอกแบบฟอร์มข้อมูลส่วนตัวจากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ', card: null };

@@ -230,6 +230,18 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       return;
     }
     // Stage 4 reply by text: "ตอบรับ" / "ขอคุยเพิ่ม" after the work-detail message.
+    // A test Official Letter (sent from the settings) is answered the same way, without touching the pipeline.
+    if (u.status !== 'offer' && (OFFER_YES.test(msg) || OFFER_NO.test(msg))) {
+      const { data: t } = await db.from('offer_letters').select('code').eq('line_user_id', userId).eq('test', true).is('answer', null)
+        .gte('sent_at', new Date(Date.now() - 2 * 864e5).toISOString()).order('sent_at', { ascending: false }).limit(1).maybeSingle();
+      if (t) {
+        await db.from('offer_letters').update({ answer: OFFER_NO.test(msg) ? 'declined' : 'accepted', answered_at: new Date().toISOString() }).eq('code', t.code);
+        const out = 'เราได้คำตอบของคุณแล้ว ทีมงานจะเข้ามาตอบในแชทนี้ ขอบคุณค่ะ';
+        await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg }, { line_user_id: userId, role: 'assistant', content: out }]);
+        await reply(ev.replyToken || '', [text(out)]);
+        return;
+      }
+    }
     if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer && (OFFER_YES.test(msg) || OFFER_NO.test(msg) || OFFER_TALK.test(msg))) {
       await offerAnswer(db, u, OFFER_NO.test(msg) ? 'no' : OFFER_YES.test(msg) ? 'yes' : 'talk', ev.replyToken, msg);
       return;
@@ -635,9 +647,7 @@ async function offerAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, a: strin
   const { data: last } = await db.from('offer_letters').select('code').eq('line_user_id', u.line_user_id).eq('test', false).order('sent_at', { ascending: false }).limit(1).maybeSingle();
   if (last) await db.from('offer_letters').update({ answer: yes ? 'accepted' : no ? 'declined' : 'talk', answered_at: now }).eq('code', last.code);
   await logEvent(db, u.line_user_id, yes ? 'ตอบรับรายละเอียดงาน' : no ? 'ปฏิเสธข้อเสนอ' : 'ขอคุยรายละเอียดเพิ่ม', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
-  const out = yes ? `ขอบคุณคุณ${name} ที่ตอบรับค่ะ ทีมงานจะติดต่อท่านโดยตรงเพื่อดำเนินการขั้นต่อไปค่ะ`
-    : no ? `ขอบคุณคุณ${name} ที่แจ้งให้ทราบค่ะ ทีมงานได้รับคำตอบแล้ว`
-    : `รับทราบค่ะ ทีมงานจะติดต่อคุณ${name} เพื่อคุยรายละเอียดเพิ่มเติมโดยตรงค่ะ`;
+  const out = 'เราได้คำตอบของคุณแล้ว ทีมงานจะเข้ามาตอบในแชทนี้ ขอบคุณค่ะ';
   await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: said || (yes ? 'ตอบรับ' : no ? 'ปฏิเสธ' : 'ขอคุยเพิ่ม') }, { line_user_id: u.line_user_id, role: 'assistant', content: out }]);
   await reply(replyToken, [text(out)]);
 }
