@@ -42,7 +42,7 @@ export async function renderPdf(page: string): Promise<Buffer> {
 }
 
 /** Fill, render, store and record one letter. Returns the short link. */
-export async function createLetter(db: SupabaseClient, lineUserId: string, o: { test?: boolean } = {}) {
+export async function createLetter(db: SupabaseClient, lineUserId: string, o: { test?: boolean; preview?: boolean } = {}) {
   const { data: u } = await db.from('line_users').select('line_user_id, full_name, display_name, editor_type, rate, offer_scope').eq('line_user_id', lineUserId).single();
   if (!u) throw new Error('ไม่พบผู้สมัคร');
   const now = new Date();
@@ -52,8 +52,8 @@ export async function createLetter(db: SupabaseClient, lineUserId: string, o: { 
   const no = `HOOSE-OL-${ymd}-${code}`;
   const data = {
     name: u.full_name || u.display_name || '', editor_type: u.editor_type || 'general',
-    rate: u.rate || (o.test ? 500 : null),
-    scope: u.offer_scope || (o.test ? 'ตัดคลิปสั้น 15–60 วินาที สัปดาห์ละ 4 คลิป ส่งงานภายใน 48 ชั่วโมงหลังได้รับฟุตเทจ แก้ไขได้ 2 ครั้ง' : ''),
+    rate: u.rate || (o.test && !o.preview ? 500 : null),
+    scope: u.offer_scope || (o.test && !o.preview ? 'ตัดคลิปสั้น 15–60 วินาที สัปดาห์ละ 4 คลิป ส่งงานภายใน 48 ชั่วโมงหลังได้รับฟุตเทจ แก้ไขได้ 2 ครั้ง' : ''),
     sent_at: now.toISOString(), id: code
   };
   const body = fillLetter((await getSetting(db, LETTER_KEY)) || DEFAULT_LETTER, data).replace(/HOOSE-OL-\d{8}-\w{4}/g, no);

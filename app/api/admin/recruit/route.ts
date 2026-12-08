@@ -22,7 +22,19 @@ export async function POST(req: Request) {
   const db = sbAdmin();
   const cron = req.headers.get('x-cron-key'); const key = cron ? await getSetting(db, 'cron_key') : '';
   if (!(cron && key && cron === key) && !(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const b = await req.json().catch(() => ({})) as { links?: Record<string, string>; sync?: boolean; letter?: string; testLetter?: string };
+  const b = await req.json().catch(() => ({})) as { links?: Record<string, string>; sync?: boolean; letter?: string; testLetter?: string; forUser?: string };
+  if (b.testLetter && b.forUser) {
+    // Preview an applicant's real letter (their name, type, rate, scope) — sent only to the admin's own LINE.
+    if (!/^U[0-9a-f]{32}$/.test(b.testLetter) || !/^U[0-9a-f]{32}$/.test(b.forUser)) return NextResponse.json({ error: 'bad id' }, { status: 400 });
+    const { data: c } = await db.from('line_users').select('full_name, display_name, rate').eq('line_user_id', b.forUser).maybeSingle();
+    if (!c) return NextResponse.json({ error: 'not found' }, { status: 404 });
+    const letter = await createLetter(db, b.forUser, { test: true, preview: true });
+    const body = [`[ตัวอย่างก่อนส่งจริง] Official Letter ของคุณ${c.full_name || c.display_name} · เรท ${c.rate ? c.rate.toLocaleString('th-TH') + ' บาท/ชิ้น' : '–'}`,
+      `📄 หนังสือข้อเสนอการร่วมงาน HOOSE (PDF)\n${letter.url}`,
+      'ยังไม่ได้ส่งถึงผู้สมัคร · ส่งจริงได้ที่แถวขั้น 4 ในหน้า Pipeline'].join('\n\n');
+    await push(b.testLetter, [text(body)]);
+    return NextResponse.json({ ok: true, url: letter.url });
+  }
   if (b.testLetter) {
     // Send a sample Official Letter to one LINE account (no stage change, answers not saved).
     if (!/^U[0-9a-f]{32}$/.test(b.testLetter)) return NextResponse.json({ error: 'bad id' }, { status: 400 });
