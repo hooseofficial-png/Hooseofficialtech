@@ -230,8 +230,8 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       return;
     }
     // Stage 4 reply by text: "ตอบรับ" / "ขอคุยเพิ่ม" after the work-detail message.
-    if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer && (OFFER_YES.test(msg) || OFFER_TALK.test(msg))) {
-      await offerAnswer(db, u, OFFER_YES.test(msg) ? 'yes' : 'talk', ev.replyToken, msg);
+    if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer && (OFFER_YES.test(msg) || OFFER_NO.test(msg) || OFFER_TALK.test(msg))) {
+      await offerAnswer(db, u, OFFER_NO.test(msg) ? 'no' : OFFER_YES.test(msg) ? 'yes' : 'talk', ev.replyToken, msg);
       return;
     }
     // Applicants after the application: anything that isn't a question (or a step reply handled above) gets no
@@ -435,6 +435,7 @@ async function noRepeat(db: ReturnType<typeof sbAdmin>, u: LineUser, userMsg: st
 const WAITING_STAGES = ['applied', 'interview', 'trial', 'offer', 'onboarding', 'approved'];
 const OFFER_YES = /^\s*(ตอบรับ|ตกลง|รับ(ค่ะ|ครับ)?$|ยืนยัน|โอเค|ok\b|okay)/i;
 const OFFER_TALK = /ขอคุย|คุยเพิ่ม|ต่อรอง|ขอสอบถามเรื่องราคา/;
+const OFFER_NO = /^\s*(ปฏิเสธ|ไม่รับ|ขอปฏิเสธ)/;
 /** A real question (vs. "รับทราบครับ", stickers, thanks, chit-chat). */
 function isQuestion(m: string) {
   return /[?？]|ไหม|มั้ย|มั๊ย|หรือเปล่า|รึเปล่า|หรือยัง|ยังไง|อย่างไร|เมื่อไร|เมื่อไหร่|กี่โมง|กี่วัน|ทำไม|อะไร|ที่ไหน|ตรงไหน|ใคร|ได้ไหม|ได้มั้ย|สอบถาม|ขอถาม|อยากทราบ|อยากรู้|ช่วย.*หน่อย|how|what|when|why|where/i.test(m);
@@ -627,13 +628,14 @@ async function offerAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, a: strin
   const name = u.full_name || u.display_name || '';
   const now = new Date().toISOString();
   if (u.status !== 'offer' || !u.offer_sent_at) { await waitAdmin(db, u.line_user_id, said || a); return; }
-  const yes = a === 'yes';
-  await db.from('line_users').update({ offer_answer: yes ? 'accepted' : 'talk', offer_answered_at: now, needs_attention: true, attention_at: now,
-    attention_note: yes ? 'ตอบรับรายละเอียดงานแล้ว · ทีมติดต่อผู้สมัครโดยตรง' : 'รอแอดมินตอบ: ผู้สมัครขอคุยรายละเอียดงานเพิ่ม' }).eq('line_user_id', u.line_user_id);
-  await logEvent(db, u.line_user_id, yes ? 'ตอบรับรายละเอียดงาน' : 'ขอคุยรายละเอียดเพิ่ม', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
+  const yes = a === 'yes', no = a === 'no';
+  await db.from('line_users').update({ offer_answer: yes ? 'accepted' : no ? 'declined' : 'talk', offer_answered_at: now, needs_attention: true, attention_at: now,
+    attention_note: yes ? 'ตอบรับรายละเอียดงานแล้ว · ทีมติดต่อผู้สมัครโดยตรง' : no ? 'รอแอดมินตอบ: ผู้สมัครปฏิเสธข้อเสนอ' : 'รอแอดมินตอบ: ผู้สมัครขอคุยรายละเอียดงานเพิ่ม' }).eq('line_user_id', u.line_user_id);
+  await logEvent(db, u.line_user_id, yes ? 'ตอบรับรายละเอียดงาน' : no ? 'ปฏิเสธข้อเสนอ' : 'ขอคุยรายละเอียดเพิ่ม', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
   const out = yes ? `ขอบคุณคุณ${name} ที่ตอบรับค่ะ ทีมงานจะติดต่อท่านโดยตรงเพื่อดำเนินการขั้นต่อไปค่ะ`
+    : no ? `ขอบคุณคุณ${name} ที่แจ้งให้ทราบค่ะ ทีมงานได้รับคำตอบแล้ว`
     : `รับทราบค่ะ ทีมงานจะติดต่อคุณ${name} เพื่อคุยรายละเอียดเพิ่มเติมโดยตรงค่ะ`;
-  await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: said || (yes ? 'ตอบรับ' : 'ขอคุยเพิ่ม') }, { line_user_id: u.line_user_id, role: 'assistant', content: out }]);
+  await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: said || (yes ? 'ตอบรับ' : no ? 'ปฏิเสธ' : 'ขอคุยเพิ่ม') }, { line_user_id: u.line_user_id, role: 'assistant', content: out }]);
   await reply(replyToken, [text(out)]);
 }
 

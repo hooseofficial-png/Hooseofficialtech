@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import AdminShell from '@/components/admin/AdminShell';
 import { NOTIFY, ROLE_TH, STATUS_TH, STATUS_CHIP, fmt } from '@/lib/admin-ui';
 import { toast } from '@/lib/ui';
+import { fillLetter } from '@/lib/offer-letter';
 import { JOURNEY, alerts, interviewOrder, subStep, teamTurn, thTime } from '@/lib/recruit';
 
 type U = { line_user_id: string; display_name: string; full_name: string; phone: string; email: string; role: string | null; status: string; position: string; portfolio_url: string; following: boolean; last_seen_at: string; applied_at: string | null; created_at: string; status_changed_at: string | null; needs_attention: boolean; attention_note: string; survey: Record<string, string | string[]>; survey_done_at: string | null; picture_url: string; editor_type: 'general' | 'motion' | null; rate: number | null; bank_name: string | null; bank_account: string | null;
@@ -220,7 +221,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
           </span>
         </div>)) : <span className="mut" style={{ fontSize: 13 }}>ว่าง</span>}
     </section>}
-    {panel === 'settings' && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}><Groups /><RecruitSettings /><FormSheet /><Docs /></div>}
+    {panel === 'settings' && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}><LetterSettings /><Groups /><RecruitSettings /><FormSheet /><Docs /></div>}
     {/* One table per stage (top → bottom) · drag a row onto another stage to move it. */}
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {JOURNEY.map(st => {
@@ -286,6 +287,7 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
   const [brief, setBrief] = useState(u.trial_brief || '');
   const [due, setDue] = useState(toLocalInput(u.trial_due_at) || toLocalInput(new Date(Date.now() + 3 * DAY).toISOString()));
   const [scope, setScope] = useState(u.offer_scope || ''); const [rate, setRate] = useState(u.rate ? String(u.rate) : ''); const [pdf, setPdf] = useState('');
+  const [etype, setEtype] = useState<string>(u.editor_type || 'general');
   async function uploadScope(f?: File) {
     if (!f) return;
     const fd = new FormData(); fd.append('file', f);
@@ -355,15 +357,47 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
           {B('ส่งโจทย์ทาง LINE', sendTrial, true)}</div>}
         {form === 'offer' && <div className="row w" style={{ gap: 6, alignItems: 'flex-start' }}>
           <textarea className="in-t" rows={3} style={{ flex: '1 1 340px' }} value={scope} onChange={e => setScope(e.target.value)} placeholder="รูปแบบการทำงาน เช่น ตัดคลิปสั้น 15–60 วิ · 4 คลิป/สัปดาห์ · ส่งภายใน 48 ชม." />
+          <select className="in-t" style={{ maxWidth: 150 }} value={etype} onChange={e => setEtype(e.target.value)}><option value="general">ทั่วไป</option><option value="motion">Motion Graphic</option></select>
           <input className="in-t" style={{ maxWidth: 160 }} inputMode="numeric" value={rate} onChange={e => setRate(e.target.value.replace(/\D/g, ''))} placeholder="เรท (บาท/ชิ้น)" />
           <label className="btn sm ghost" style={{ cursor: 'pointer' }}>{pdf || u.offer_scope_path ? '✓ PDF แนบแล้ว' : '+ แนบ PDF'}<input type="file" accept="application/pdf" hidden onChange={e => uploadScope(e.target.files?.[0])} /></label>
-          {B('ส่งเป็นข้อความ LINE', () => act(u, { step: u.offer_sent_at ? 'offer_resend' : 'offer_send', offer_scope: scope, rate: Number(rate), notify: NOTIFY.offer_send(name) }, 'ส่งรายละเอียดงาน',
+          {B('ส่ง Official Letter ทาง LINE', () => act(u, { step: u.offer_sent_at ? 'offer_resend' : 'offer_send', offer_scope: scope, rate: Number(rate), editor_type: etype, notify: NOTIFY.offer_send(name) }, 'ส่ง Official Letter',
             `ส่งรูปแบบการทำงาน + เรท ${Number(rate).toLocaleString('th-TH')} บาท/ชิ้น ให้ ${name} ทาง LINE?`), true, !rate || !scope.trim())}</div>}
       </div>
     </td></tr>}
   </>;
 }
 const t0 = (s: string) => +new Date(s);
+
+/** Official offer letter template (stage 4): edit text, see it filled with sample data. */
+function LetterSettings() {
+  const [d, setD] = useState<{ letter: string; defaultLetter: string } | null>(null); const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false);
+  useEffect(() => { fetch('/api/admin/recruit').then(r => r.json()).then(j => setD({ letter: j.letter, defaultLetter: j.defaultLetter })).catch(() => {}); }, []);
+  if (!d) return null;
+  async function save() {
+    setBusy(true);
+    const r = await fetch('/api/admin/recruit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ letter: d!.letter }) });
+    const j = await r.json().catch(() => ({})); setBusy(false); toast(r.ok ? 'บันทึกจดหมายแล้ว' : j.error || 'บันทึกไม่สำเร็จ');
+  }
+  return (
+    <section className="card" style={{ gap: 8, padding: '14px 16px' }}>
+      <div className="between" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <div><b style={{ fontSize: 14 }}>Official Letter · ข้อเสนอการร่วมงาน (ขั้น 4)</b>
+          <div className="mut" style={{ fontSize: 12 }}>ระบบเติมชื่อ ประเภท เรท และรูปแบบงานให้อัตโนมัติ · ผู้สมัครกดตอบรับ / ปฏิเสธ ในหนังสือได้</div></div>
+        <button className="btn sm" onClick={() => setOpen(!open)}>{open ? 'ปิด' : 'แก้ไขจดหมาย'}</button>
+      </div>
+      {open && <>
+        <span className="mut" style={{ fontSize: 12 }}>ช่องที่เติมอัตโนมัติ: {'{{ชื่อ}} {{ประเภท}} {{เรท}} {{รูปแบบงาน}} {{วันที่}} {{เลขที่}} {{กำหนดตอบ}}'}</span>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 10 }}>
+          <textarea className="in-t" rows={18} value={d.letter} onChange={e => setD({ ...d, letter: e.target.value })} style={{ fontSize: 13, lineHeight: 1.6 }} />
+          <div style={{ whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.7, background: '#fff', border: '1px solid var(--line)', borderRadius: 8, padding: 14, maxHeight: 420, overflow: 'auto' }}>
+            {fillLetter(d.letter, { name: 'สมชาย ตัวอย่าง', editor_type: 'general', rate: 500, scope: 'ตัดคลิปสั้น 15–60 วินาที สัปดาห์ละ 4 คลิป ส่งภายใน 48 ชม.' })}</div>
+        </div>
+        <div className="row" style={{ gap: 6 }}>
+          <button className="btn p sm" disabled={busy} onClick={save}>บันทึก</button>
+          <button className="btn sm ghost" onClick={() => setD({ ...d, letter: d.defaultLetter })}>ใช้ฉบับเริ่มต้น</button>
+        </div></>}
+    </section>);
+}
 
 /** LINE groups the bot is in: what each gets in the 09:00 summary, and a "send now" test. */
 function Groups() {

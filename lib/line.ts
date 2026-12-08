@@ -110,3 +110,17 @@ export async function groupName(groupId: string): Promise<string> {
   try { return ((await (await call('/group/' + encodeURIComponent(groupId) + '/summary', undefined, 'GET')).json()) as { groupName?: string }).groupName || ''; }
   catch { return ''; }
 }
+
+/** Token for the offer letter page (/offer/<token>): only this person's letter. */
+export function signOffer(lineUserId: string) {
+  const mac = createHmac('sha256', process.env.LINE_CHANNEL_SECRET || '').update('offer:' + lineUserId).digest('base64url').slice(0, 24);
+  return Buffer.from(lineUserId).toString('base64url') + '.' + mac;
+}
+export function verifyOffer(token: string): string | null {
+  const [a, mac] = (token || '').split('.');
+  if (!a || !mac) return null;
+  let id = '';
+  try { id = Buffer.from(a, 'base64url').toString(); } catch { return null; }
+  const want = createHmac('sha256', process.env.LINE_CHANNEL_SECRET || '').update('offer:' + id).digest('base64url').slice(0, 24);
+  return want.length === mac.length && timingSafeEqual(Buffer.from(want), Buffer.from(mac)) && /^U[0-9a-f]{32}$/.test(id) ? id : null;
+}

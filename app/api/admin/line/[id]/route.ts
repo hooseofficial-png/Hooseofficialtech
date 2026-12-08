@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { requireAdmin, STATUSES } from '@/lib/admin';
-import { push, signLink, text, type LineMessage } from '@/lib/line';
+import { push, signLink, signOffer, text, type LineMessage } from '@/lib/line';
+import { SITE } from '@/lib/line-cards';
 import { MEETING_URL, resultCard, withQuickMenu } from '@/lib/line-cards';
 import { docLinks } from '@/lib/line-docs';
 import { formRows, rowPatch } from '@/lib/gform';
@@ -150,9 +151,10 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         { trialBrief: u?.trial_brief || '', trialDue: u?.trial_due_at, rate: u?.rate, scope: u?.offer_scope || '', scopeUrl, links }) : null;
       if (cardStatus === 'offer') {
         // Stage 4 is a plain text message: work format + rate, answered with "ตอบรับ" (quick reply).
-        const body = offerText(msg, u?.offer_scope || '', u?.rate ?? null, scopeUrl);
+        const body = offerText(msg, u?.offer_scope || '', u?.rate ?? null, scopeUrl, `${SITE}/offer/${signOffer(params.id)}`);
         await push(params.id, [{ type: 'text', text: body, quickReply: { items: [
           { type: 'action', action: { type: 'message', label: 'ตอบรับ', text: 'ตอบรับ' } },
+          { type: 'action', action: { type: 'message', label: 'ปฏิเสธ', text: 'ปฏิเสธข้อเสนอ' } },
           { type: 'action', action: { type: 'message', label: 'ขอคุยเพิ่ม', text: 'ขอคุยเพิ่ม' } }] } } as unknown as LineMessage]);
         await db.from('line_messages').insert({ line_user_id: params.id, role: 'assistant', content: `[แอดมิน] ${body}` });
         sent = true;
@@ -165,13 +167,14 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   return NextResponse.json({ ok: true, sent, sendError });
 }
 
-/** Stage 4 message: work format + rate (+ optional PDF), reply "ตอบรับ". */
-function offerText(intro: string, scope: string, rate: number | null, pdf: string) {
+/** Stage 4 message: the official letter link + work format + rate (+ optional PDF); answer on the letter or reply "ตอบรับ". */
+function offerText(intro: string, scope: string, rate: number | null, pdf: string, letter: string) {
   return [
     intro,
-    scope ? `รูปแบบการทำงาน:\n${scope}` : '',
+    `📄 หนังสือแจ้งผลและข้อเสนอการร่วมงาน (Official Letter):\n${letter}`,
     rate ? `เรทราคา: ${rate.toLocaleString('th-TH')} บาท / ชิ้นงาน` : '',
+    scope ? `รูปแบบการทำงาน:\n${scope}` : '',
     pdf ? `รายละเอียดเพิ่มเติม (PDF): ${pdf}` : '',
-    'หากตกลง กรุณาตอบกลับว่า "ตอบรับ" ในแชทนี้ ทีมงานจะติดต่อท่านโดยตรงค่ะ'
+    'กรุณากด "ตอบรับข้อเสนอ" หรือ "ปฏิเสธ" ในหนังสือ หรือตอบกลับว่า "ตอบรับ" ในแชทนี้ ทีมงานจะติดต่อท่านโดยตรงค่ะ'
   ].filter(Boolean).join('\n\n');
 }

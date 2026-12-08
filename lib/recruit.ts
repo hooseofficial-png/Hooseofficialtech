@@ -39,7 +39,7 @@ export function subStep(u: RU): string {
       return u.trial_submitted_at ? 'ส่งงานแล้ว · รอตรวจ' : 'รอผู้สมัครส่งงาน';
     case 'offer':
       if (!u.offer_sent_at) return 'รอส่งรายละเอียดงาน';
-      return u.offer_answer === 'accepted' ? 'ตอบรับแล้ว · ทีมติดต่อโดยตรง' : u.offer_answer === 'talk' ? 'ขอคุยรายละเอียดเพิ่ม' : 'รอผู้สมัครตอบรับ';
+      return u.offer_answer === 'accepted' ? 'ตอบรับแล้ว · ทีมติดต่อโดยตรง' : u.offer_answer === 'declined' ? 'ปฏิเสธข้อเสนอ' : u.offer_answer === 'talk' ? 'ขอคุยรายละเอียดเพิ่ม' : 'รอผู้สมัครตอบรับ';
     case 'onboarding':
       if (u.docs_verified_at) return 'ยืนยันแล้ว';
       return u.docs_submitted_at ? 'ส่งเอกสารแล้ว · รอตรวจ' : 'รอผู้สมัครส่งเอกสาร';
@@ -80,6 +80,7 @@ export function alerts(u: RU): { level: 'red' | 'amber'; text: string }[] {
     case 'offer':
       if (!u.offer_sent_at && ago(since) > D) late('ยังไม่ส่งรายละเอียดงาน');
       if (u.offer_answer === 'talk') late('ผู้สมัครขอคุยรายละเอียดเพิ่ม');
+      if (u.offer_answer === 'declined') late('ผู้สมัครปฏิเสธข้อเสนอ');
       break;
     case 'onboarding': if (u.docs_submitted_at && !u.docs_verified_at && ago(u.docs_submitted_at) > 3 * D) late('ตรวจเอกสารเกิน 3 วัน'); break;
     case 'approved': if (u.profile_id && !u.clickup_joined_at && ago(since) > D) late('ยังไม่เพิ่มเข้า ClickUp'); break;
