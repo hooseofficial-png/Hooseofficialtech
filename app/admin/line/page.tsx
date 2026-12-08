@@ -432,6 +432,9 @@ function Groups() {
               <option value="">ไม่ส่งสรุป</option><option value="editing">งานตัดต่อ (ClickUp)</option><option value="production">งานโปรดักชัน</option><option value="both">ทั้งสองอย่าง</option>
             </select>
             <button className="btn sm ghost" disabled={!g.kind || busy === g.group_id} onClick={() => send(g)}>ส่งสรุปตอนนี้</button>
+            <button className="btn sm ghost" disabled={busy === g.group_id} onClick={async () => {
+              const r = await fetch('/api/admin/groups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group_id: g.group_id, hello: true }) });
+              toast(r.ok ? 'ทักทายในกลุ่มแล้ว' : 'ส่งไม่สำเร็จ'); }}>ทักทาย</button>
             {g.last_summary_at && <span className="mut" style={{ fontSize: 11 }}>ส่งล่าสุด {fmt(g.last_summary_at)}</span>}
           </div>))}
     </section>);

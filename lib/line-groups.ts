@@ -9,6 +9,7 @@ import { push, text } from './line';
 //  kind 'both'       → both summaries
 
 const DAY = 864e5;
+export const GROUP_HELLO = 'สวัสดีพี่ๆ ทุกท่านค่ะ 🙏 น้องฮูสจาก HOOSE เข้ากลุ่มเรียบร้อยแล้ว มีอะไรให้น้องฮูสช่วยไหมคะ 💙';
 const d = (ms: number) => new Date(ms).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', timeZone: 'Asia/Bangkok' });
 
 export async function editingSummary(now = Date.now()): Promise<string> {

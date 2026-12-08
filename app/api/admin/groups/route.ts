@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { requireAdmin } from '@/lib/admin';
-import { sendGroupSummaries } from '@/lib/line-groups';
+import { getSetting } from '@/lib/settings';
+import { GROUP_HELLO, sendGroupSummaries } from '@/lib/line-groups';
+import { push, text } from '@/lib/line';
 
 // Admin · LINE groups the bot joined: choose what each one gets (editing / production / both / off) and send a test summary.
 export const runtime = 'nodejs';
@@ -22,7 +24,9 @@ export async function PATCH(req: Request) {
 }
 
 export async function POST(req: Request) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const b = await req.json().catch(() => ({})) as { group_id?: string };
+  const cron = req.headers.get('x-cron-key'); const key = cron ? await getSetting(sbAdmin(), 'cron_key') : '';
+  if (!(cron && key && cron === key) && !(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  const b = await req.json().catch(() => ({})) as { group_id?: string; hello?: boolean };
+  if (b.hello && b.group_id) { await push(b.group_id, [text(GROUP_HELLO)]); return NextResponse.json({ ok: true, sent: 1 }); }
   return NextResponse.json(await sendGroupSummaries(sbAdmin(), b.group_id));
 }

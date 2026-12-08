@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { logEvent, recruitLinks } from '@/lib/recruit-server';
+import { GROUP_HELLO } from '@/lib/line-groups';
 import { LEAVE_RE, leaveItems, leaveLine, releaseLeave, type LeaveItem } from '@/lib/leave';
 import { docLinks } from '@/lib/line-docs';
 import { sbAdmin } from '@/lib/supabase/server';
@@ -75,7 +76,10 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
   // Groups: the bot only posts the daily summary there — it records join/leave and never answers chat.
   if (ev.source?.type === 'group' && ev.source.groupId) {
     const gid = ev.source.groupId;
-    if (ev.type === 'join') await db.from('line_groups').upsert({ group_id: gid, name: await groupName(gid), active: true, joined_at: new Date().toISOString() }, { onConflict: 'group_id' });
+    if (ev.type === 'join') {
+      await db.from('line_groups').upsert({ group_id: gid, name: await groupName(gid), active: true, joined_at: new Date().toISOString() }, { onConflict: 'group_id' });
+      await reply(ev.replyToken || '', [text(GROUP_HELLO)]); // a reply costs no message quota
+    }
     if (ev.type === 'leave') await db.from('line_groups').update({ active: false }).eq('group_id', gid);
     return;
   }
@@ -236,7 +240,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
         .gte('sent_at', new Date(Date.now() - 2 * 864e5).toISOString()).order('sent_at', { ascending: false }).limit(1).maybeSingle();
       if (t) {
         await db.from('offer_letters').update({ answer: OFFER_NO.test(msg) ? 'declined' : 'accepted', answered_at: new Date().toISOString() }).eq('code', t.code);
-        const out = 'เราได้คำตอบของคุณแล้ว ทีมงานจะเข้ามาตอบในแชทนี้ ขอบคุณค่ะ';
+        const out = OFFER_NO.test(msg) ? DECLINE_REPLY : 'เราได้คำตอบของคุณแล้ว ทีมงานจะเข้ามาตอบในแชทนี้ ขอบคุณค่ะ';
         await db.from('line_messages').insert([{ line_user_id: userId, role: 'user', content: msg }, { line_user_id: userId, role: 'assistant', content: out }]);
         await reply(ev.replyToken || '', [text(out)]);
         return;
@@ -444,6 +448,7 @@ async function noRepeat(db: ReturnType<typeof sbAdmin>, u: LineUser, userMsg: st
   return said.has(HOLD) || /จะ(ช่วย)?ตรวจสอบและตอบกลับ/.test([...said].join(' ')) ? rest : [text(HOLD), ...rest];
 }
 
+const DECLINE_REPLY = 'ขอบคุณในความร่วมมือค่ะ ทีม HOOSE หวังว่าจะมีโอกาสได้ร่วมงานกันในอนาคตนะคะ 🙏';
 const WAITING_STAGES = ['applied', 'interview', 'trial', 'offer', 'onboarding', 'approved'];
 const OFFER_YES = /^\s*(ตอบรับ|ตกลง|รับ(ค่ะ|ครับ)?$|ยืนยัน|โอเค|ok\b|okay)/i;
 const OFFER_TALK = /ขอคุย|คุยเพิ่ม|ต่อรอง|ขอสอบถามเรื่องราคา/;
@@ -647,7 +652,7 @@ async function offerAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, a: strin
   const { data: last } = await db.from('offer_letters').select('code').eq('line_user_id', u.line_user_id).eq('test', false).order('sent_at', { ascending: false }).limit(1).maybeSingle();
   if (last) await db.from('offer_letters').update({ answer: yes ? 'accepted' : no ? 'declined' : 'talk', answered_at: now }).eq('code', last.code);
   await logEvent(db, u.line_user_id, yes ? 'ตอบรับรายละเอียดงาน' : no ? 'ปฏิเสธข้อเสนอ' : 'ขอคุยรายละเอียดเพิ่ม', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
-  const out = 'เราได้คำตอบของคุณแล้ว ทีมงานจะเข้ามาตอบในแชทนี้ ขอบคุณค่ะ';
+  const out = no ? DECLINE_REPLY : 'เราได้คำตอบของคุณแล้ว ทีมงานจะเข้ามาตอบในแชทนี้ ขอบคุณค่ะ';
   await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: said || (yes ? 'ตอบรับ' : no ? 'ปฏิเสธ' : 'ขอคุยเพิ่ม') }, { line_user_id: u.line_user_id, role: 'assistant', content: out }]);
   await reply(replyToken, [text(out)]);
 }
