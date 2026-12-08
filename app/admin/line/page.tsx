@@ -220,7 +220,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
           </span>
         </div>)) : <span className="mut" style={{ fontSize: 13 }}>ว่าง</span>}
     </section>}
-    {panel === 'settings' && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}><RecruitSettings /><FormSheet /><Docs /></div>}
+    {panel === 'settings' && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}><Groups /><RecruitSettings /><FormSheet /><Docs /></div>}
     {/* One table per stage (top → bottom) · drag a row onto another stage to move it. */}
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {JOURNEY.map(st => {
@@ -364,6 +364,40 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
   </>;
 }
 const t0 = (s: string) => +new Date(s);
+
+/** LINE groups the bot is in: what each gets in the 09:00 summary, and a "send now" test. */
+function Groups() {
+  type G = { group_id: string; name: string; kind: string; active: boolean; last_summary_at: string | null };
+  const [gs, setGs] = useState<G[] | null>(null); const [busy, setBusy] = useState('');
+  const load = () => fetch('/api/admin/groups').then(r => r.json()).then(j => setGs(j.groups || [])).catch(() => setGs([]));
+  useEffect(() => { load(); }, []);
+  async function setKind(g: G, kind: string) {
+    await fetch('/api/admin/groups', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group_id: g.group_id, kind }) });
+    toast('บันทึกแล้ว'); load();
+  }
+  async function send(g: G) {
+    setBusy(g.group_id);
+    const r = await fetch('/api/admin/groups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group_id: g.group_id }) });
+    const j = await r.json().catch(() => ({})); setBusy('');
+    toast(j.sent ? 'ส่งสรุปเข้ากลุ่มแล้ว' : (j.errors || []).join(' / ') || 'ยังไม่ได้เลือกประเภทกลุ่ม'); load();
+  }
+  return (
+    <section className="card" style={{ gap: 8, padding: '14px 16px' }}>
+      <b style={{ fontSize: 14 }}>ไลน์กลุ่ม · สรุปงานทุกวัน 09:00</b>
+      <span className="mut" style={{ fontSize: 12 }}>เชิญ LINE OA เข้ากลุ่ม แล้วเลือกว่ากลุ่มนี้รับสรุปอะไร · บอทไม่ตอบแชทในกลุ่ม</span>
+      {!gs ? <span className="mut" style={{ fontSize: 12 }}>กำลังโหลด…</span> : !gs.filter(g => g.active).length
+        ? <span className="mut" style={{ fontSize: 12 }}>ยังไม่มีกลุ่ม · เปิด "Allow bot to join group chats" ใน LINE Official Account Manager แล้วเชิญบอทเข้ากลุ่ม</span>
+        : gs.filter(g => g.active).map(g => (
+          <div key={g.group_id} className="row w" style={{ gap: 8, fontSize: 13 }}>
+            <b className="ell" style={{ minWidth: 140 }}>{g.name || 'กลุ่ม ' + g.group_id.slice(-6)}</b>
+            <select className="in-t" style={{ maxWidth: 200 }} value={g.kind} onChange={e => setKind(g, e.target.value)}>
+              <option value="">ไม่ส่งสรุป</option><option value="editing">งานตัดต่อ (ClickUp)</option><option value="production">งานโปรดักชัน</option><option value="both">ทั้งสองอย่าง</option>
+            </select>
+            <button className="btn sm ghost" disabled={!g.kind || busy === g.group_id} onClick={() => send(g)}>ส่งสรุปตอนนี้</button>
+            {g.last_summary_at && <span className="mut" style={{ fontSize: 11 }}>ส่งล่าสุด {fmt(g.last_summary_at)}</span>}
+          </div>))}
+    </section>);
+}
 
 /** Links sent in the welcome step + Calendly connection. */
 function RecruitSettings() {

@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { logEvent, recruitLinks } from '@/lib/recruit-server';
+import { LEAVE_RE, leaveItems, leaveLine, releaseLeave, type LeaveItem } from '@/lib/leave';
 import { docLinks } from '@/lib/line-docs';
 import { sbAdmin } from '@/lib/supabase/server';
-import { getProfile, lineConfigured, reply, signLink, splitReply, startLoading, text, verifySignature, type LineMessage } from '@/lib/line';
-import { ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, applyRoleCard, filesCard, nextStepCard, resultCard, staffLoginCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
+import { getProfile, groupName, lineConfigured, reply, signLink, splitReply, startLoading, text, verifySignature, type LineMessage } from '@/lib/line';
+import { leaveCard, ACCOUNT_DONE_TEXTS, DONE_RE, DONE_TEXTS, FINISH_HINT, applyRoleCard, filesCard, nextStepCard, resultCard, staffLoginCard, statusCard, welcomeCard, withQuickMenu } from '@/lib/line-cards';
 import { claimProject } from '@/lib/editing-engine';
 import { formRows, rowPatch, findFormRow } from '@/lib/gform';
 import { answer, fallbackFor, isMember, type LineUser } from '@/lib/line-agent';
@@ -24,7 +25,7 @@ export const maxDuration = 60;
 
 type LineEvent = {
   type: string; replyToken?: string;
-  source?: { type: string; userId?: string };
+  source?: { type: string; userId?: string; groupId?: string; roomId?: string };
   message?: { type: string; text?: string };
   postback?: { data?: string };
 };
@@ -71,8 +72,15 @@ async function upsertUser(db: ReturnType<typeof sbAdmin>, userId: string, follow
 }
 
 async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
+  // Groups: the bot only posts the daily summary there — it records join/leave and never answers chat.
+  if (ev.source?.type === 'group' && ev.source.groupId) {
+    const gid = ev.source.groupId;
+    if (ev.type === 'join') await db.from('line_groups').upsert({ group_id: gid, name: await groupName(gid), active: true, joined_at: new Date().toISOString() }, { onConflict: 'group_id' });
+    if (ev.type === 'leave') await db.from('line_groups').update({ active: false }).eq('group_id', gid);
+    return;
+  }
   const userId = ev.source?.userId;
-  if (!userId || ev.source?.type !== 'user') return; // groups come in a later stage
+  if (!userId || ev.source?.type !== 'user') return;
 
   if (ev.type === 'unfollow') { await db.from('line_users').update({ following: false }).eq('line_user_id', userId); return; }
 
@@ -109,6 +117,7 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     if (q.get('action') === 'oc') await openCallAnswer(db, u, q, ev.replyToken);
     if (q.get('action') === 'ed') await claimEditing(db, u, q.get('c') || '', ev.replyToken);
     if (q.get('action') === 'offer') await offerAnswer(db, u, q.get('a') || '', ev.replyToken);
+    if (q.get('action') === 'leave') await leaveAnswer(db, u, Number(q.get('id')), q.get('a') === 'yes', ev.replyToken || '');
     return;
   }
 
@@ -215,6 +224,11 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
       return;
     }
 
+    // Team member sick / on leave: list their jobs due within 14 days and ask to release them.
+    if (isMember(u) && (u.role === 'editor' || u.role === 'crew') && LEAVE_RE.test(msg)) {
+      await leaveStart(db, u, msg, ev.replyToken || '');
+      return;
+    }
     // Stage 4 reply by text: "ตอบรับ" / "ขอคุยเพิ่ม" after the work-detail message.
     if (u.status === 'offer' && u.offer_sent_at && !u.offer_answer && (OFFER_YES.test(msg) || OFFER_TALK.test(msg))) {
       await offerAnswer(db, u, OFFER_YES.test(msg) ? 'yes' : 'talk', ev.replyToken, msg);
@@ -620,5 +634,47 @@ async function offerAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, a: strin
   const out = yes ? `ขอบคุณคุณ${name} ที่ตอบรับค่ะ ทีมงานจะติดต่อท่านโดยตรงเพื่อดำเนินการขั้นต่อไปค่ะ`
     : `รับทราบค่ะ ทีมงานจะติดต่อคุณ${name} เพื่อคุยรายละเอียดเพิ่มเติมโดยตรงค่ะ`;
   await db.from('line_messages').insert([{ line_user_id: u.line_user_id, role: 'user', content: said || (yes ? 'ตอบรับ' : 'ขอคุยเพิ่ม') }, { line_user_id: u.line_user_id, role: 'assistant', content: out }]);
+  await reply(replyToken, [text(out)]);
+}
+
+/** "ป่วย / ลา": show the jobs due within 14 days and ask to release them (nothing changes until they confirm). */
+async function leaveStart(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: string, replyToken: string) {
+  const name = u.full_name || u.display_name || '';
+  await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'user', content: msg.slice(0, 4000) });
+  let items: LeaveItem[] = [];
+  try { items = await leaveItems(db, u.line_user_id); } catch (e) { console.error('leave items', (e as Error).message); }
+  const now = new Date().toISOString();
+  if (!items.length) {
+    const out = `ขอให้หายไว ๆ นะคะคุณ${name} 💙 ตอนนี้ไม่มีงานที่ครบกำหนดภายใน 2 สัปดาห์ค่ะ น้องฮูสแจ้งทีมให้ทราบแล้วนะคะ`;
+    await db.from('line_users').update({ needs_attention: true, attention_at: now, attention_note: `แจ้งป่วย/ลา: "${msg.slice(0, 100)}" · ไม่มีงานใน 2 สัปดาห์` }).eq('line_user_id', u.line_user_id);
+    await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: out });
+    await reply(replyToken, [text(out)]);
+    return;
+  }
+  const { data: lv } = await db.from('line_leaves').insert({ line_user_id: u.line_user_id, reason: msg.slice(0, 300), items }).select('id').single();
+  const lines = items.map(leaveLine);
+  await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: '[แจ้งลา] ขอยืนยันปล่อยงาน:\n' + lines.join('\n') });
+  await reply(replyToken, [leaveCard(name, lines, lv?.id || 0)]);
+}
+
+/** Confirm / cancel the release. Confirm → jobs released and re-announced; the team is told. */
+async function leaveAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, id: number, yes: boolean, replyToken: string) {
+  const { data: lv } = await db.from('line_leaves').select('id, items, status, reason').eq('id', id).eq('line_user_id', u.line_user_id).maybeSingle();
+  if (!lv || lv.status !== 'pending') { await reply(replyToken, [text('รายการนี้ดำเนินการไปแล้วค่ะ')]); return; }
+  const now = new Date().toISOString();
+  if (!yes) {
+    await db.from('line_leaves').update({ status: 'cancelled', done_at: now }).eq('id', id);
+    await db.from('line_users').update({ needs_attention: true, attention_at: now, attention_note: `แจ้งป่วย/ลา: "${lv.reason.slice(0, 80)}" · ยังไม่ปล่อยงาน` }).eq('line_user_id', u.line_user_id);
+    await reply(replyToken, [text('รับทราบค่ะ ยังไม่ปล่อยงานนะคะ ถ้าต้องการปล่อยงานภายหลัง พิมพ์แจ้งลาได้อีกครั้งค่ะ 💙')]);
+    return;
+  }
+  const r = await releaseLeave(db, u.line_user_id, lv.items as LeaveItem[]);
+  await db.from('line_leaves').update({ status: 'done', done_at: now }).eq('id', id);
+  await db.from('line_users').update({ needs_attention: true, attention_at: now,
+    attention_note: `แจ้งป่วย/ลา · ปล่อยงาน ${r.done.length} งาน และประกาศหาคนใหม่แล้ว${r.errors.length ? ' · มีปัญหา: ' + r.errors.join(' / ').slice(0, 200) : ''}` }).eq('line_user_id', u.line_user_id);
+  const out = r.done.length
+    ? `ปล่อยงานเรียบร้อยแล้ว ${r.done.length} งานค่ะ ทีมกำลังหาคนรับแทน พักผ่อนให้เต็มที่นะคะ 💙`
+    : 'ยังปล่อยงานไม่สำเร็จค่ะ น้องฮูสแจ้งทีมให้ช่วยดำเนินการแล้วนะคะ';
+  await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: out });
   await reply(replyToken, [text(out)]);
 }

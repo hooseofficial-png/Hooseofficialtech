@@ -8,6 +8,7 @@ import { formFollowupMail } from '@/lib/form-mail';
 import { SITE, interviewReminderText } from '@/lib/line-cards';
 import { calendlyConfigured, logEvent, syncCalendly } from '@/lib/recruit-server';
 import { alerts, JOURNEY, subStep, type RU } from '@/lib/recruit';
+import { sendGroupSummaries } from '@/lib/line-groups';
 
 // Called every minute by Supabase pg_cron (x-cron-key = app_settings.cron_key).
 // People who started applying but have not finished get a short nudge:
@@ -257,6 +258,10 @@ async function journeyTick(db: ReturnType<typeof sbAdmin>, now: number) {
   }
   // Daily 09:00 Bangkok (02:00 UTC): e-mail the admins what is stuck.
   const d = new Date(now);
+  if (d.getUTCHours() === 2 && minute === 0) {
+    try { const g = await sendGroupSummaries(db); (res as Record<string, unknown>).groups = g.sent; if (g.errors.length) console.error('groups', g.errors.join(' | ')); }
+    catch (e) { console.error('groups', (e as Error).message); }
+  }
   if (d.getUTCHours() === 2 && minute === 0 && mailConfigured()) {
     try { res.digest = await digest(db, (rows || []) as unknown as (RU & { line_user_id: string })[]); } catch (e) { console.error('digest', (e as Error).message); }
   }

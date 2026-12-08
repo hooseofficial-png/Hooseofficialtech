@@ -104,3 +104,9 @@ export function splitReply(t: string, max = 260): string[] {
   if (at < 0) at = pick(/\s+/g);
   return at < 0 ? [s] : [s.slice(0, at).trim(), s.slice(at).trim()];
 }
+
+/** Name of a LINE group the bot is in ('' if LINE doesn't say). */
+export async function groupName(groupId: string): Promise<string> {
+  try { return ((await (await call('/group/' + encodeURIComponent(groupId) + '/summary', undefined, 'GET')).json()) as { groupName?: string }).groupName || ''; }
+  catch { return ''; }
+}

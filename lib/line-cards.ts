@@ -403,3 +403,15 @@ export function projectDoneCard(p: { name: string }, person: string): LineMessag
     `คุณ${person} · ${p.name}`, 'ขอบคุณในความร่วมมือนะคะ มีโปรเจกต์ใหม่เมื่อไหร่ น้องฮูสจะส่งมาให้ก่อนเลย 💙'
   ], [], 'HOOSE · งานตัดต่อ');
 }
+
+/** Sick / leave: the jobs that will be released, with confirm / cancel buttons. */
+export function leaveCard(name: string, lines: string[], leaveId: number): LineMessage {
+  return card('ยืนยันปล่อยงานช่วงลา', 'ขอให้หายไว ๆ นะคะ 💙', [
+    `คุณ${name} มีงานที่ครบกำหนดภายใน 2 สัปดาห์ ${lines.length} งาน:`,
+    ...lines.slice(0, 12),
+    'กด "ยืนยันปล่อยงาน" ระบบจะเอาคุณออกจากงานเหล่านี้ และประกาศหาคนรับงานแทนทันทีค่ะ'
+  ], [
+    { label: 'ยืนยันปล่อยงาน', data: `action=leave&id=${leaveId}&a=yes`, display: 'ยืนยันปล่อยงานช่วงลา', primary: true },
+    { label: 'ไม่ต้อง', data: `action=leave&id=${leaveId}&a=no`, display: 'ยังไม่ต้องปล่อยงาน' }
+  ], 'HOOSE · แจ้งลา');
+}
