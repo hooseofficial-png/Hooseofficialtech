@@ -66,3 +66,17 @@ export async function createLetter(db: SupabaseClient, lineUserId: string, o: { 
   if (error) throw new Error(error.message);
   return { code, no, url: `${SITE}/l/${code}` };
 }
+
+/** The LINE message that carries the letter (no rate here — the rate is only in the PDF). */
+export function offerMessage(name: string, letterUrl: string, extraPdf = '') {
+  return [
+    `เรียน คุณ${name}`,
+    'HOOSE ขอแสดงความยินดีที่ท่านผ่านการคัดเลือก และขอส่งหนังสือแจ้งผลการคัดเลือกพร้อมข้อเสนอการร่วมงาน ตำแหน่งนักตัดต่อฟรีแลนซ์ มาให้ท่านพิจารณาค่ะ 🎉',
+    `📄 หนังสือแจ้งผลการคัดเลือกและข้อเสนอการร่วมงาน (PDF)\n${letterUrl}`,
+    extraPdf ? `📎 รายละเอียดงานเพิ่มเติม (PDF)\n${extraPdf}` : '',
+    'เมื่ออ่านรายละเอียดเรียบร้อยแล้ว กรุณาตอบกลับในแชทนี้ว่า "ตกลง" หรือ "ปฏิเสธ" ค่ะ\nขอบคุณค่ะ · ทีมงาน HOOSE'
+  ].filter(Boolean).join('\n\n');
+}
+export const OFFER_QUICK = { items: [
+  { type: 'action', action: { type: 'message', label: 'ตกลง', text: 'ตกลง' } },
+  { type: 'action', action: { type: 'message', label: 'ปฏิเสธ', text: 'ปฏิเสธ' } }] };

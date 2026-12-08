@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { requireAdmin } from '@/lib/admin';
 import { getSetting, setSetting } from '@/lib/settings';
-import { push, text } from '@/lib/line';
-import { createLetter } from '@/lib/letter-pdf';
+import { push, type LineMessage } from '@/lib/line';
+import { OFFER_QUICK, createLetter, offerMessage } from '@/lib/letter-pdf';
 import { DEFAULT_LETTER, LETTER_KEY } from '@/lib/offer-letter';
 import { LINK_KEYS, calendlyConfigured, recruitLinks, syncCalendly } from '@/lib/recruit-server';
 
@@ -29,10 +29,8 @@ export async function POST(req: Request) {
     const { data: c } = await db.from('line_users').select('full_name, display_name, rate').eq('line_user_id', b.forUser).maybeSingle();
     if (!c) return NextResponse.json({ error: 'not found' }, { status: 404 });
     const letter = await createLetter(db, b.forUser, { test: true, preview: true });
-    const body = [`[ตัวอย่างก่อนส่งจริง] Official Letter ของคุณ${c.full_name || c.display_name} · เรท ${c.rate ? c.rate.toLocaleString('th-TH') + ' บาท/ชิ้น' : '–'}`,
-      `📄 หนังสือข้อเสนอการร่วมงาน HOOSE (PDF)\n${letter.url}`,
-      'ยังไม่ได้ส่งถึงผู้สมัคร · ส่งจริงได้ที่แถวขั้น 4 ในหน้า Pipeline'].join('\n\n');
-    await push(b.testLetter, [text(body)]);
+    // Exactly what the applicant will get.
+    await push(b.testLetter, [{ type: 'text', text: offerMessage(c.full_name || c.display_name || '', letter.url), quickReply: OFFER_QUICK } as unknown as LineMessage]);
     return NextResponse.json({ ok: true, url: letter.url });
   }
   if (b.testLetter) {
@@ -42,12 +40,7 @@ export async function POST(req: Request) {
     if (!u) return NextResponse.json({ error: 'not found' }, { status: 404 });
     const name = u.full_name || u.display_name || '';
     const letter = await createLetter(db, b.testLetter, { test: true });
-    const body = [`[ทดสอบ] ขอแสดงความยินดีด้วยค่ะคุณ${name} 🎉 ทีม HOOSE ขอส่งหนังสือแจ้งผลการคัดเลือกและข้อเสนอการร่วมงานให้ท่านพิจารณาค่ะ`,
-      `📄 หนังสือข้อเสนอการร่วมงาน HOOSE (PDF)\n${letter.url}`,
-      'กรุณาตอบกลับในแชทนี้ว่า "ตกลง" หรือ "ปฏิเสธ" ค่ะ'].join('\n\n');
-    await push(b.testLetter, [{ type: 'text', text: body, quickReply: { items: [
-      { type: 'action', action: { type: 'message', label: 'ตกลง', text: 'ตกลง' } },
-      { type: 'action', action: { type: 'message', label: 'ปฏิเสธ', text: 'ปฏิเสธ' } }] } }]);
+    await push(b.testLetter, [{ type: 'text', text: offerMessage(name, letter.url), quickReply: OFFER_QUICK } as unknown as LineMessage]);
     return NextResponse.json({ ok: true, url: letter.url });
   }
   if (b.sync) return NextResponse.json(await syncCalendly(db));

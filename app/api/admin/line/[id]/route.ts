@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { requireAdmin, STATUSES } from '@/lib/admin';
 import { push, signLink, text, type LineMessage } from '@/lib/line';
-import { createLetter } from '@/lib/letter-pdf';
+import { OFFER_QUICK, createLetter, offerMessage } from '@/lib/letter-pdf';
 import { MEETING_URL, resultCard, withQuickMenu } from '@/lib/line-cards';
 import { docLinks } from '@/lib/line-docs';
 import { formRows, rowPatch } from '@/lib/gform';
@@ -140,7 +140,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   const msg = (b.notify || '').trim().slice(0, 2000);
   if (msg) {
     try {
-      const { data: u } = await db.from('line_users').select('role, status, survey_done_at, interview_url, profile_id, editor_type, rate, trial_brief, trial_due_at, offer_scope, offer_scope_path').eq('line_user_id', params.id).single();
+      const { data: u } = await db.from('line_users').select('role, status, survey_done_at, interview_url, profile_id, editor_type, rate, trial_brief, trial_due_at, offer_scope, offer_scope_path, full_name, display_name').eq('line_user_id', params.id).single();
       // Which card goes with this move: the new stage's card, or the current stage's card for a resend step.
       // Entering stage 4 is only a "passed" text; the work-scope card goes with offer_send.
       const cardStatus = (b.status === 'offer' ? '' : b.status) || ({ no_show: 'interview', trial_resend: 'trial', offer_send: 'offer', offer_resend: 'offer', docs_more: 'onboarding', welcome_resend: 'approved' } as Record<string, string>)[b.step || ''] || '';
@@ -153,10 +153,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       if (cardStatus === 'offer') {
         // Stage 4: the Official Letter as a PDF (short link) — answered by typing "ตอบรับ" / "ปฏิเสธ" in the chat.
         const letter = await createLetter(db, params.id);
-        const body = offerText(msg, letter.url, scopeUrl);
-        await push(params.id, [{ type: 'text', text: body, quickReply: { items: [
-          { type: 'action', action: { type: 'message', label: 'ตกลง', text: 'ตกลง' } },
-          { type: 'action', action: { type: 'message', label: 'ปฏิเสธ', text: 'ปฏิเสธ' } }] } } as unknown as LineMessage]);
+        const body = offerMessage(u?.full_name || u?.display_name || '', letter.url, scopeUrl);
+        await push(params.id, [{ type: 'text', text: body, quickReply: OFFER_QUICK } as unknown as LineMessage]);
         await db.from('line_messages').insert({ line_user_id: params.id, role: 'assistant', content: `[แอดมิน] ${body}` });
         await logEvent(db, params.id, 'ส่ง Official Letter (PDF)', letter.no, actor);
         sent = true;
@@ -167,14 +165,4 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     } catch (e) { sendError = (e as Error).message; }
   }
   return NextResponse.json({ ok: true, sent, sendError });
-}
-
-/** Stage 4 message: congratulations + the letter PDF (short link); the answer is typed in the chat. */
-function offerText(intro: string, letterUrl: string, pdf: string) {
-  return [
-    intro,
-    `📄 หนังสือข้อเสนอการร่วมงาน HOOSE (PDF)\n${letterUrl}`,
-    pdf ? `📎 รายละเอียดงานเพิ่มเติม (PDF)\n${pdf}` : '',
-    'กรุณาตอบกลับในแชทนี้ว่า "ตกลง" หรือ "ปฏิเสธ" ค่ะ'
-  ].filter(Boolean).join('\n\n');
 }
