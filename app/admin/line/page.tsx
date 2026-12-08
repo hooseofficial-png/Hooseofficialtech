@@ -395,6 +395,10 @@ function LetterSettings() {
         <div className="row" style={{ gap: 6 }}>
           <button className="btn p sm" disabled={busy} onClick={save}>บันทึก</button>
           <button className="btn sm ghost" onClick={() => setD({ ...d, letter: d.defaultLetter })}>ใช้ฉบับเริ่มต้น</button>
+          <button className="btn sm ghost" disabled={busy} onClick={async () => {
+            const id = prompt('ส่งตัวอย่างไปที่ LINE ID ไหน? (U… จากหน้ารายคน)'); if (!id) return;
+            const r = await fetch('/api/admin/recruit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ testLetter: id.trim() }) });
+            toast(r.ok ? 'ส่งตัวอย่างทาง LINE แล้ว' : 'ส่งไม่สำเร็จ'); }}>ส่งทดสอบทาง LINE</button>
         </div></>}
     </section>);
 }

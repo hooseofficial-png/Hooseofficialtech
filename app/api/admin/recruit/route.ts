@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { requireAdmin } from '@/lib/admin';
 import { getSetting, setSetting } from '@/lib/settings';
+import { push, signOffer, text } from '@/lib/line';
+import { SITE } from '@/lib/line-cards';
 import { DEFAULT_LETTER, LETTER_KEY } from '@/lib/offer-letter';
 import { LINK_KEYS, calendlyConfigured, recruitLinks, syncCalendly } from '@/lib/recruit-server';
 
@@ -16,9 +18,22 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const b = await req.json().catch(() => ({})) as { links?: Record<string, string>; sync?: boolean; letter?: string };
   const db = sbAdmin();
+  const cron = req.headers.get('x-cron-key'); const key = cron ? await getSetting(db, 'cron_key') : '';
+  if (!(cron && key && cron === key) && !(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  const b = await req.json().catch(() => ({})) as { links?: Record<string, string>; sync?: boolean; letter?: string; testLetter?: string };
+  if (b.testLetter) {
+    // Send a sample Official Letter to one LINE account (no stage change, answers not saved).
+    if (!/^U[0-9a-f]{32}$/.test(b.testLetter)) return NextResponse.json({ error: 'bad id' }, { status: 400 });
+    const { data: u } = await db.from('line_users').select('full_name, display_name').eq('line_user_id', b.testLetter).maybeSingle();
+    if (!u) return NextResponse.json({ error: 'not found' }, { status: 404 });
+    const name = u.full_name || u.display_name || '';
+    const body = [`[ทดสอบ] ขอแสดงความยินดีด้วยค่ะคุณ${name} 🎉 ทีม HOOSE ขอส่งหนังสือแจ้งผลการคัดเลือกและข้อเสนอการร่วมงานให้ท่านพิจารณาค่ะ`,
+      `📄 หนังสือแจ้งผลและข้อเสนอการร่วมงาน (Official Letter):\n${SITE}/offer/${signOffer(b.testLetter)}?test=1`,
+      'กรุณากด "ตอบรับข้อเสนอ" หรือ "ปฏิเสธ" ในหนังสือ หรือตอบกลับว่า "ตอบรับ" ในแชทนี้ ทีมงานจะติดต่อท่านโดยตรงค่ะ'].join('\n\n');
+    await push(b.testLetter, [text(body)]);
+    return NextResponse.json({ ok: true });
+  }
   if (b.sync) return NextResponse.json(await syncCalendly(db));
   if (typeof b.letter === 'string') {
     if (!b.letter.includes('{{ชื่อ}}') || !b.letter.includes('{{เรท}}')) return NextResponse.json({ error: 'ต้องมี {{ชื่อ}} และ {{เรท}} ในจดหมาย' }, { status: 400 });
