@@ -631,6 +631,9 @@ async function offerAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, a: strin
   const yes = a === 'yes', no = a === 'no';
   await db.from('line_users').update({ offer_answer: yes ? 'accepted' : no ? 'declined' : 'talk', offer_answered_at: now, needs_attention: true, attention_at: now,
     attention_note: yes ? 'ตอบรับรายละเอียดงานแล้ว · ทีมติดต่อผู้สมัครโดยตรง' : no ? 'รอแอดมินตอบ: ผู้สมัครปฏิเสธข้อเสนอ' : 'รอแอดมินตอบ: ผู้สมัครขอคุยรายละเอียดงานเพิ่ม' }).eq('line_user_id', u.line_user_id);
+  // Keep the answer on the latest Official Letter too.
+  const { data: last } = await db.from('offer_letters').select('code').eq('line_user_id', u.line_user_id).eq('test', false).order('sent_at', { ascending: false }).limit(1).maybeSingle();
+  if (last) await db.from('offer_letters').update({ answer: yes ? 'accepted' : no ? 'declined' : 'talk', answered_at: now }).eq('code', last.code);
   await logEvent(db, u.line_user_id, yes ? 'ตอบรับรายละเอียดงาน' : no ? 'ปฏิเสธข้อเสนอ' : 'ขอคุยรายละเอียดเพิ่ม', u.rate ? `${u.rate} บาท/ชิ้น` : '', 'ผู้สมัคร', 'candidate');
   const out = yes ? `ขอบคุณคุณ${name} ที่ตอบรับค่ะ ทีมงานจะติดต่อท่านโดยตรงเพื่อดำเนินการขั้นต่อไปค่ะ`
     : no ? `ขอบคุณคุณ${name} ที่แจ้งให้ทราบค่ะ ทีมงานได้รับคำตอบแล้ว`

@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 
-const PUBLIC = [/^\/login/, /^\/auth\//, /^\/s\//, /^\/api\/share\//, /^\/api\/line\//, /^\/line\//, /^\/api\/calendar\//, /^\/offer\//];
+const PUBLIC = [/^\/login/, /^\/auth\//, /^\/s\//, /^\/api\/share\//, /^\/api\/line\//, /^\/line\//, /^\/api\/calendar\//, /^\/offer\//, /^\/l\//];
 
 export async function middleware(req: NextRequest) {
   const path = req.nextUrl.pathname;

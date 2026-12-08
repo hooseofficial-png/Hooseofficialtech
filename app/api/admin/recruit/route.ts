@@ -2,14 +2,15 @@ import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { requireAdmin } from '@/lib/admin';
 import { getSetting, setSetting } from '@/lib/settings';
-import { push, signOffer, text } from '@/lib/line';
-import { SITE } from '@/lib/line-cards';
+import { push, text } from '@/lib/line';
+import { createLetter } from '@/lib/letter-pdf';
 import { DEFAULT_LETTER, LETTER_KEY } from '@/lib/offer-letter';
 import { LINK_KEYS, calendlyConfigured, recruitLinks, syncCalendly } from '@/lib/recruit-server';
 
 // Admin · recruiting journey settings: the links sent in the welcome step, Calendly status, and a manual Calendly sync.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET() {
   if (!(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
@@ -28,11 +29,12 @@ export async function POST(req: Request) {
     const { data: u } = await db.from('line_users').select('full_name, display_name').eq('line_user_id', b.testLetter).maybeSingle();
     if (!u) return NextResponse.json({ error: 'not found' }, { status: 404 });
     const name = u.full_name || u.display_name || '';
+    const letter = await createLetter(db, b.testLetter, { test: true });
     const body = [`[ทดสอบ] ขอแสดงความยินดีด้วยค่ะคุณ${name} 🎉 ทีม HOOSE ขอส่งหนังสือแจ้งผลการคัดเลือกและข้อเสนอการร่วมงานให้ท่านพิจารณาค่ะ`,
-      `📄 หนังสือแจ้งผลและข้อเสนอการร่วมงาน (Official Letter):\n${SITE}/offer/${signOffer(b.testLetter)}?test=1`,
-      'กรุณากด "ตอบรับข้อเสนอ" หรือ "ปฏิเสธ" ในหนังสือ หรือตอบกลับว่า "ตอบรับ" ในแชทนี้ ทีมงานจะติดต่อท่านโดยตรงค่ะ'].join('\n\n');
+      `📄 หนังสือข้อเสนอการร่วมงาน HOOSE (PDF)\n${letter.url}`,
+      'กรุณาตอบกลับในแชทนี้ว่า "ตอบรับ" หรือ "ปฏิเสธ" ค่ะ'].join('\n\n');
     await push(b.testLetter, [text(body)]);
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, url: letter.url });
   }
   if (b.sync) return NextResponse.json(await syncCalendly(db));
   if (typeof b.letter === 'string') {

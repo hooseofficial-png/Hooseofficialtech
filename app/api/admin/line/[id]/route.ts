@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { sbAdmin } from '@/lib/supabase/server';
 import { requireAdmin, STATUSES } from '@/lib/admin';
-import { push, signLink, signOffer, text, type LineMessage } from '@/lib/line';
-import { SITE } from '@/lib/line-cards';
+import { push, signLink, text, type LineMessage } from '@/lib/line';
+import { createLetter } from '@/lib/letter-pdf';
 import { MEETING_URL, resultCard, withQuickMenu } from '@/lib/line-cards';
 import { docLinks } from '@/lib/line-docs';
 import { formRows, rowPatch } from '@/lib/gform';
@@ -17,6 +17,7 @@ const STEP_TH: Record<string, string> = { interview_time: 'บันทึกเ
 
 // Admin · one applicant: profile + chat history (GET), change status / note and optionally message them on LINE (PATCH).
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60; // Official Letter PDF (Chromium) can take ~10 s on a cold start
 
 export async function GET(_: Request, { params }: { params: { id: string } }) {
   if (!(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
@@ -150,13 +151,14 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       const cardMsg = cardStatus ? resultCard(cardStatus, u?.role ?? null, msg, u?.interview_url || '', signLink(params.id), docs, u?.editor_type ?? null,
         { trialBrief: u?.trial_brief || '', trialDue: u?.trial_due_at, rate: u?.rate, scope: u?.offer_scope || '', scopeUrl, links }) : null;
       if (cardStatus === 'offer') {
-        // Stage 4 is a plain text message: work format + rate, answered with "ตอบรับ" (quick reply).
-        const body = offerText(msg, u?.offer_scope || '', u?.rate ?? null, scopeUrl, `${SITE}/offer/${signOffer(params.id)}`);
+        // Stage 4: the Official Letter as a PDF (short link) — answered by typing "ตอบรับ" / "ปฏิเสธ" in the chat.
+        const letter = await createLetter(db, params.id);
+        const body = offerText(msg, letter.url, scopeUrl);
         await push(params.id, [{ type: 'text', text: body, quickReply: { items: [
           { type: 'action', action: { type: 'message', label: 'ตอบรับ', text: 'ตอบรับ' } },
-          { type: 'action', action: { type: 'message', label: 'ปฏิเสธ', text: 'ปฏิเสธข้อเสนอ' } },
-          { type: 'action', action: { type: 'message', label: 'ขอคุยเพิ่ม', text: 'ขอคุยเพิ่ม' } }] } } as unknown as LineMessage]);
+          { type: 'action', action: { type: 'message', label: 'ปฏิเสธ', text: 'ปฏิเสธ' } }] } } as unknown as LineMessage]);
         await db.from('line_messages').insert({ line_user_id: params.id, role: 'assistant', content: `[แอดมิน] ${body}` });
+        await logEvent(db, params.id, 'ส่ง Official Letter (PDF)', letter.no, actor);
         sent = true;
       } else {
       await push(params.id, [withQuickMenu(cardMsg || text(msg), { role: u?.role ?? null, status: u?.status || '', profile_id: u?.profile_id ?? null, survey_done_at: u?.survey_done_at })]); sent = true;
@@ -167,14 +169,12 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   return NextResponse.json({ ok: true, sent, sendError });
 }
 
-/** Stage 4 message: the official letter link + work format + rate (+ optional PDF); answer on the letter or reply "ตอบรับ". */
-function offerText(intro: string, scope: string, rate: number | null, pdf: string, letter: string) {
+/** Stage 4 message: congratulations + the letter PDF (short link); the answer is typed in the chat. */
+function offerText(intro: string, letterUrl: string, pdf: string) {
   return [
     intro,
-    `📄 หนังสือแจ้งผลและข้อเสนอการร่วมงาน (Official Letter):\n${letter}`,
-    rate ? `เรทราคา: ${rate.toLocaleString('th-TH')} บาท / ชิ้นงาน` : '',
-    scope ? `รูปแบบการทำงาน:\n${scope}` : '',
-    pdf ? `รายละเอียดเพิ่มเติม (PDF): ${pdf}` : '',
-    'กรุณากด "ตอบรับข้อเสนอ" หรือ "ปฏิเสธ" ในหนังสือ หรือตอบกลับว่า "ตอบรับ" ในแชทนี้ ทีมงานจะติดต่อท่านโดยตรงค่ะ'
+    `📄 หนังสือข้อเสนอการร่วมงาน HOOSE (PDF)\n${letterUrl}`,
+    pdf ? `📎 รายละเอียดงานเพิ่มเติม (PDF)\n${pdf}` : '',
+    'กรุณาตอบกลับในแชทนี้ว่า "ตอบรับ" หรือ "ปฏิเสธ" ค่ะ'
   ].filter(Boolean).join('\n\n');
 }
