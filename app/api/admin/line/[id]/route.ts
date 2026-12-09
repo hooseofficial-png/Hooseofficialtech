@@ -13,7 +13,7 @@ import { sbServer } from '@/lib/supabase/server';
 const STAGE_TH: Record<string, string> = { applied: 'ตรวจผลงาน', interview: 'อนุมัติผลงาน → สัมภาษณ์', trial: 'สัมภาษณ์เสร็จสิ้น → ส่งผลงานทดลอง', offer: 'อนุมัติผลงานทดลอง → ตกลงรายละเอียดงาน',
   onboarding: 'ตกลงรายละเอียดงาน → ส่งเอกสาร', approved: 'ยืนยันตัวตนแล้ว → เสร็จสิ้น (ยินดีต้อนรับ)', active: 'เข้า ClickUp แล้ว → พร้อมรับงาน', rejected: 'ไม่ผ่าน', blocked: 'บล็อก' };
 const STEP_TH: Record<string, string> = { interview_time: 'บันทึกเวลานัดสัมภาษณ์', interview_done: 'ยืนยัน: สัมภาษณ์แล้ว', no_show: 'ไม่มาตามนัด · ส่งลิงก์นัดใหม่',
-  trial_resend: 'ส่งโจทย์ทดลองซ้ำ', offer_send: 'ส่งรายละเอียดงาน + เรทราคา', offer_resend: 'ส่งรายละเอียดงานใหม่', move: 'ย้ายขั้น (ลากการ์ด)', docs_more: 'ขอเอกสารเพิ่ม', welcome_resend: 'ส่งการ์ดยินดีต้อนรับซ้ำ' };
+  trial_resend: 'ส่งโจทย์ทดลองซ้ำ', offer_send: 'ส่งรายละเอียดงาน + เรทราคา', talked: 'คุยแล้ว → ผลงานทดลอง', trial_received: 'ได้รับผลงานทดลองแล้ว', offer_resend: 'ส่งรายละเอียดงานใหม่', move: 'ย้ายขั้น (ลากการ์ด)', docs_more: 'ขอเอกสารเพิ่ม', welcome_resend: 'ส่งการ์ดยินดีต้อนรับซ้ำ' };
 
 // Admin · one applicant: profile + chat history (GET), change status / note and optionally message them on LINE (PATCH).
 export const dynamic = 'force-dynamic';
@@ -64,10 +64,11 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   }
   if (b.step === 'interview_done') patch.interview_done_at = nowIso;
   if (b.step === 'no_show') { patch.interview_at = null; patch.interview_event = null; patch.interview_booked_at = null; patch.interview_reminded_at = null; }
-  if (b.status === 'trial' || b.step === 'trial_resend') {
-    patch.trial_sent_at = nowIso; patch.trial_submitted_at = null; patch.trial_reminded_at = null;
-    if (b.status === 'trial') patch.interview_done_at = nowIso;
-  }
+  // "คุยแล้ว" moves to stage 3 without a brief (nothing sent); sending the brief (trial_resend / status+brief) starts the clock.
+  const briefSent = (b.status === 'trial' && !!(b.trial_brief || '').trim()) || b.step === 'trial_resend';
+  if (b.status === 'trial') { patch.interview_done_at = nowIso; patch.trial_submitted_at = null; patch.trial_reminded_at = null; patch.trial_sent_at = briefSent ? nowIso : null; }
+  else if (briefSent) { patch.trial_sent_at = nowIso; patch.trial_submitted_at = null; patch.trial_reminded_at = null; }
+  if (b.step === 'trial_received') patch.trial_submitted_at = nowIso;
   if (b.status === 'offer') { patch.offer_sent_at = null; patch.offer_answer = null; patch.offer_answered_at = null; }
   if (b.step === 'offer_send' || b.step === 'offer_resend') { patch.offer_sent_at = nowIso; patch.offer_answer = null; patch.offer_answered_at = null; }
   if (typeof b.offer_scope === 'string') patch.offer_scope = b.offer_scope.trim().slice(0, 2000);
@@ -106,10 +107,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     if (!(b.rate ?? cur?.rate)) return NextResponse.json({ error: 'กรุณาใส่เรทราคาก่อนส่ง' }, { status: 400 });
     if (!cur?.offer_scope_path && !((b.offer_scope ?? cur?.offer_scope) || '').trim()) return NextResponse.json({ error: 'กรุณาใส่รูปแบบการทำงาน (หรือแนบ PDF) ก่อนส่ง' }, { status: 400 });
   }
-  if (b.status === 'trial' && !(b.trial_brief || '').trim()) {
-    const { data: cur } = await db.from('line_users').select('trial_brief').eq('line_user_id', params.id).single();
-    if (!(cur?.trial_brief || '').trim()) return NextResponse.json({ error: 'กรุณาใส่โจทย์งานทดลอง' }, { status: 400 });
-  }
+  if (b.step === 'trial_resend' && !(b.trial_brief || '').trim()) return NextResponse.json({ error: 'กรุณาใส่โจทย์งานทดลอง' }, { status: 400 });
   // Attach a Google Form response to this person (when it wasn't matched automatically).
   if (b.form_ts) {
     const row = (await formRows(db)).rows.find(r => r.ts === Number(b.form_ts));

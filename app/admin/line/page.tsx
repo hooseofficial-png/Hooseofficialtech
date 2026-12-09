@@ -300,7 +300,8 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
   const no = (label = 'ไม่ผ่าน') => <button className="btn sm ghost" disabled={busy} onClick={() => move(u, 'rejected', label, {}, `${label} และแจ้ง ${name} ทาง LINE?`)}>{label}</button>;
   const sendTrial = () => {
     if (!brief.trim()) { toast('ใส่โจทย์งานทดลองก่อน'); return; }
-    act(u, { status: 'trial', trial_brief: brief, trial_due_at: fromLocalInput(due), notify: NOTIFY.trial(name, u.role) }, 'ส่งผลงานทดลอง');
+    act(u, { step: 'trial_resend', trial_brief: brief, trial_due_at: fromLocalInput(due), notify: NOTIFY.trial(name, u.role) }, 'ส่งผลงานทดลอง');
+    setForm('');
   };
   const [open, setOpen] = useState(false);
   const when = u.status === 'interview' ? (u.interview_at ? 'นัด ' + thTime(u.interview_at) : 'ยังไม่นัดเวลา') : 'เข้าขั้นนี้ ' + fmt(u.status === 'applied' ? u.applied_at : u.status_changed_at);
@@ -308,7 +309,7 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
   // "ผ่าน" = this stage's next step (opens a form when the step needs input).
   const pass = () => {
     if (u.status === 'applied') move(u, 'interview', 'ผ่าน → นัดสัมภาษณ์', {}, `${name} ผ่านการตรวจผลงาน · ส่งการ์ดนัดสัมภาษณ์ทาง LINE?`);
-    else if (u.status === 'interview') expand('trial');
+    else if (u.status === 'interview') act(u, { status: 'trial', step: 'talked' }, 'คุยแล้ว → ผลงานทดลอง');
     else if (u.status === 'trial') move(u, 'offer', 'ผ่านผลงานทดลอง', {}, `${name} ผ่านผลงานทดลอง · แจ้งว่าทีมจะติดต่อภายใน 3 วัน?`);
     else if (u.status === 'offer') { if (u.offer_answer === 'accepted') move(u, 'onboarding', 'ส่งเอกสาร', {}, `${name} ตอบรับแล้ว · ส่งเอกสารทาง LINE?`); else expand('offer'); }
     else if (u.status === 'onboarding') move(u, 'approved', 'ยืนยันตัวตน · ส่งการ์ดต้อนรับ', {}, `เอกสารของ ${name} ครบ ยืนยันตัวตน และส่งการ์ดต้อนรับ?`);
@@ -326,9 +327,12 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
         <b className="ell">{name}</b></span></td>
       <td style={{ fontSize: 12 }}>{a.length ? <span style={{ color: '#E5484D', fontWeight: 600 }}>{a[0].text}</span> : subStep(u)}</td>
       <td onClick={e => e.stopPropagation()}><div className="row w" style={{ gap: 6, justifyContent: 'flex-end' }}>
-        {u.status !== 'active' && B('ผ่าน', pass, true)}
-        {noShow && noShowBtn()}
-        {u.status !== 'active' && no('ไม่ผ่าน')}</div></td>
+        {u.status === 'interview' ? <>{B('คุยแล้ว', pass, true)}{noShow && noShowBtn()}{no('ไม่ผ่าน')}</>
+          : u.status === 'trial' ? (
+            !u.trial_sent_at ? B('ส่งผลงานทดลอง', () => expand('trial'), true)
+            : !u.trial_submitted_at ? B('รอการตอบกลับ', () => act(u, { step: 'trial_received' }, 'ได้รับผลงานทดลอง'))
+            : <>{B('ผ่าน', pass, true)}{no('ไม่ผ่าน')}</>)
+          : u.status !== 'active' && <>{B('ผ่าน', pass, true)}{no('ไม่ผ่าน')}</>}</div></td>
     </tr>
     {open && <tr><td /><td colSpan={3} style={{ background: '#FAFAFD' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>

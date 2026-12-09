@@ -35,8 +35,8 @@ export function subStep(u: RU): string {
       if ((u.no_show_count || 0) > 0) return 'ยังไม่ได้นัดใหม่';
       return u.interview_booked_at ? 'แจ้งว่านัดแล้ว (ไม่มีเวลา)' : 'ยังไม่นัด';
     case 'trial':
-      if (!u.trial_sent_at) return 'รอส่งโจทย์';
-      return u.trial_submitted_at ? 'ส่งงานแล้ว · รอตรวจ' : 'รอผู้สมัครส่งงาน';
+      if (!u.trial_sent_at) return 'ส่งผลงานทดลอง';
+      return u.trial_submitted_at ? 'ได้รับงานแล้ว · ผ่าน / ไม่ผ่าน' : 'รอการตอบกลับ';
     case 'offer':
       if (!u.offer_sent_at) return 'รอส่งรายละเอียดงาน';
       return u.offer_answer === 'accepted' ? 'ตอบรับแล้ว · ทีมติดต่อโดยตรง' : u.offer_answer === 'declined' ? 'ปฏิเสธข้อเสนอ' : u.offer_answer === 'talk' ? 'ขอคุยรายละเอียดเพิ่ม' : 'รอผู้สมัครตอบรับ';
