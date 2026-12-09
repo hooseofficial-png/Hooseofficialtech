@@ -192,11 +192,13 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
     }
     move(u, to, `ย้ายไป ${title}`, {}, `ย้าย ${name} ไป "${title}" และส่งข้อความใน LINE?`);
   }
+  const trash = users.filter(u => (u.role === 'editor' || u.role === 'crew') && u.status === 'rejected')
+    .sort((a, b) => (b.status_changed_at || '').localeCompare(a.status_changed_at || ''));
   const late = inJourney.map(u => ({ u, a: alerts(u) })).filter(x => x.a.length);
   return <>
     {/* Compact summary chips; tap one to open its details below. */}
     <div className="row w" style={{ gap: 8 }}>
-      {([['late', 'ต้องทำตอนนี้', late.length, late.length ? '#E5484D' : '#12A150'], ['lost', 'Lead เสีย', lostRows.length, '#6B6B85'], ['settings', '⚙ ตั้งค่า', null, 'var(--blue)']] as [string, string, number | null, string][]).map(([k, label, n, c]) => {
+      {([['late', 'ต้องทำตอนนี้', late.length, late.length ? '#E5484D' : '#12A150'], ['lost', 'Lead เสีย', lostRows.length, '#6B6B85'], ['trash', '🗑 ถังขยะ', trash.length, '#6B6B85'], ['settings', '⚙ ตั้งค่า', null, 'var(--blue)']] as [string, string, number | null, string][]).map(([k, label, n, c]) => {
         const on = panel === k;
         return <button key={k} onClick={() => setPanel(on ? '' : k)} className="btn sm"
           style={{ gap: 8, borderColor: on ? c : undefined, background: on ? '#F1F0FF' : undefined, fontWeight: 600 }}>
@@ -219,6 +221,14 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
             <button className="btn sm" disabled={!!busy} onClick={() => followUp(r)}>Follow up</button>
             <button className="btn sm ghost" disabled={!!busy} onClick={() => rejectForm(r)}>ลบ</button>
           </span>
+        </div>)) : <span className="mut" style={{ fontSize: 13 }}>ว่าง</span>}
+    </section>}
+    {panel === 'trash' && <section className="card" style={{ gap: 6, padding: '12px 16px' }}>
+      <span className="mut" style={{ fontSize: 12 }}>ผู้สมัครที่ไม่ผ่าน / ปฏิเสธ · กด "กู้คืน" เพื่อย้ายกลับไปขั้นตรวจผลงาน (ไม่ส่งข้อความ)</span>
+      {trash.length ? trash.map(u => (
+        <div key={u.line_user_id} className="between" style={{ gap: 8, fontSize: 13, flexWrap: 'wrap' }}>
+          <Link href={`/admin/line/${u.line_user_id}`} className="ell" style={{ color: 'var(--ink)' }}><b>{nm(u)}</b> <span className="mut">· {fmt(u.status_changed_at)}</span></Link>
+          <button className="btn sm ghost" disabled={!!busy} onClick={() => act(u, { status: 'applied', step: 'move' }, 'กู้คืนจากถังขยะ', `กู้คืน ${nm(u)} กลับไปขั้นตรวจผลงาน?`)}>กู้คืน</button>
         </div>)) : <span className="mut" style={{ fontSize: 13 }}>ว่าง</span>}
     </section>}
     {panel === 'settings' && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}><LetterSettings /><Groups /><RecruitSettings /><FormSheet /><Docs /></div>}
@@ -332,6 +342,9 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
             !u.trial_sent_at ? B('ส่งผลงานทดลอง', () => expand('trial'), true)
             : !u.trial_submitted_at ? B('รอการตอบกลับ', () => act(u, { step: 'trial_received' }, 'ได้รับผลงานทดลอง'))
             : <>{B('ผ่าน', pass, true)}{no('ไม่ผ่าน')}</>)
+          : u.status === 'offer' ? <>
+            {B('ตกลง', () => move(u, 'onboarding', 'ตกลง → ส่งเอกสาร', { notify: 'เอกสารสำหรับขั้นตอนถัดไปค่ะ' }, `${name} ตกลงแล้ว · ไปขั้นเอกสารและส่งเอกสารทาง LINE?`), true)}
+            <button className="btn sm ghost" disabled={busy} onClick={() => act(u, { status: 'rejected', step: 'move' }, 'ย้ายไปถังขยะ', `${name} ปฏิเสธ · ย้ายไปถังขยะ (ไม่ส่งข้อความ)?`)}>ปฏิเสธ</button></>
           : u.status !== 'active' && <>{B('ผ่าน', pass, true)}{no('ไม่ผ่าน')}</>}</div></td>
     </tr>
     {open && <tr><td /><td colSpan={3} style={{ background: '#FAFAFD' }}>
