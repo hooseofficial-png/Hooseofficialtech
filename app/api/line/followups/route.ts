@@ -17,11 +17,13 @@ import { sendGroupSummaries } from '@/lib/line-groups';
 //    always ending with: เสร็จแล้วพิมพ์ "เสร็จสิ้น"
 //  • 1, 3 and 5 days after their last message, with their progress (applicants only)
 // Each nudge is sent once (line_reminders kind 'nudge'); a nudge never triggers another nudge.
+// At most MAX_NUDGES follow-ups per silence: after 2 unanswered follow-ups the bot stops until the person writes again.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60; // Google Sheets reads can be slow; 30 s timed out a few times
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const MAX_NUDGES = 2;
 /** 15 min / 1 h 30 min nudges only for silences that start after this change went live (no burst to older chats). */
 const NEW_NUDGES_FROM = Date.parse('2026-11-30T14:30:00Z');
 type U = { line_user_id: string; display_name: string; full_name: string; email: string; phone: string; role: string | null; status: string; position: string; portfolio_url: string; created_at: string; profile_id: string | null; interview_booked_at: string | null; status_changed_at: string | null;
@@ -105,6 +107,8 @@ export async function POST(req: Request) {
     db.from('line_reminders').select('line_user_id, clickup_task_id').eq('kind', 'nudge').in('line_user_id', ids)
   ]);
   const done = new Set((sent || []).map(r => `${r.line_user_id}|${r.clickup_task_id}`));
+  // How many follow-ups each person already got since their last message (keys look like '15m@<anchor>', '1d@<anchor>').
+  const sentFor = (who: string, anchor: string) => (sent || []).filter(r => r.line_user_id === who && !r.clickup_task_id.startsWith('nudge@') && r.clickup_task_id.endsWith(`@${anchor}`)).length;
   let count = 0;
   let sheet: { ok: boolean; rows: FormRow[]; taken: Set<string> } | null = null;
 
@@ -116,6 +120,7 @@ export async function POST(req: Request) {
     const anchorAt = lastUser ? +new Date(lastUser.created_at) : +new Date(u.created_at);
     const name = u.full_name || u.display_name || '';
     let keyName = ''; let body = '';
+    if (sentFor(u.line_user_id, anchorId) >= MAX_NUDGES) continue; // 2 unanswered follow-ups: stop
 
     // 15 min, then 1 h 30 min, after they went quiet mid-step (the bot spoke last): ask again so the application starts for real.
     const quiet = now - anchorAt;
@@ -174,7 +179,7 @@ const dig = (x: string) => { const d = (x || '').replace(/\D/g, '').replace(/^66
 
 /**
  * Google Form answered but no LINE chat matches it (email, phone or unique full name): the recruiting can't start.
- * E-mail the applicant up to 4 times — 15 min, 1 h 30 min, 1 day and 3 days after they sent the form — asking them to add HOOSE on LINE and
+ * E-mail the applicant at most 2 times (15 min and 1 h 30 min after they sent the form; later steps only if an earlier one was missed) — asking them to add HOOSE on LINE and
  * type "สมัครนักตัดต่อ". Each step is sent once per response (app_settings 'form_followups').
  */
 async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Promise<number> {
@@ -203,7 +208,7 @@ async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Prom
     const matched = emails.has(r.email) || (dig(r.phone) && phones.has(dig(r.phone))) || (k.length >= 4 && names.get(k) === 1);
     if (matched) continue;
     const id = String(r.ts);
-    if ((sent[id] || []).includes(stage)) continue;
+    if ((sent[id] || []).includes(stage) || (sent[id] || []).length >= MAX_NUDGES) continue;
     const { subject, html, text: plain } = formFollowupMail(r, stage === '15m' && !(sent[id] || []).length);
     try {
       await sendMail(r.email, subject, html, plain);
