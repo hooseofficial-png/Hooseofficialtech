@@ -226,7 +226,7 @@ const RU_COLS = 'line_user_id, display_name, full_name, role, status, following,
  * trial deadline reminder (24 h before), and at 09:00 (Bangkok) an e-mail to the admins listing every "กันหลวม" alert.
  */
 async function journeyTick(db: ReturnType<typeof sbAdmin>, now: number) {
-  const res = { calendly: 0, interviewReminders: 0, interviewFollowups: 0, trialReminders: 0, digest: 0, error: '' };
+  const res = { calendly: 0, interviewReminders: 0, interviewFollowups: 0, trialReminders: 0, digest: 0, delayed: 0, error: '' };
   const minute = new Date(now).getUTCMinutes();
   if (calendlyConfigured() && minute % 5 === 0) {
     const r = await syncCalendly(db); res.calendly = r.updated; if (r.error) res.error = r.error;
@@ -284,6 +284,20 @@ async function journeyTick(db: ReturnType<typeof sbAdmin>, now: number) {
         }
       }
     } catch (e) { console.error('journey', u.line_user_id, (e as Error).message); }
+  }
+  // Messages the team scheduled for later (interview "ไม่ผ่าน" → 6 h). A stage move in between cancels it.
+  const { data: later } = await db.from('line_users').select('line_user_id, status, role, following, delayed_msg').not('delayed_msg', 'is', null).lte('delayed_at', new Date(now).toISOString());
+  for (const u of later || []) {
+    try {
+      await db.from('line_users').update({ delayed_msg: null, delayed_at: null }).eq('line_user_id', u.line_user_id);
+      if (u.status !== 'rejected' || !u.following) continue;
+      const m = String(u.delayed_msg || '');
+      const card = resultCard('rejected', u.role, m);
+      await push(u.line_user_id, [card || text(m)]);
+      await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: `[แอดมิน] ${u.delayed_msg}` });
+      await logEvent(db, u.line_user_id, 'ส่งข้อความ "ไม่ผ่าน" (ตั้งเวลาไว้)', '', 'ระบบ');
+      res.delayed++;
+    } catch (e) { console.error('delayed', u.line_user_id, (e as Error).message); }
   }
   // Daily 09:00 Bangkok (02:00 UTC): e-mail the admins what is stuck.
   const d = new Date(now);

@@ -33,7 +33,7 @@ export async function GET(_: Request, { params }: { params: { id: string } }) {
 
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
   if (!(await requireAdmin())) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  const b = await req.json().catch(() => ({})) as { step?: string; interview_at?: string | null; interview_join_url?: string; offer_scope?: string; trial_brief?: string; trial_due_at?: string | null; status?: string; note?: string; notify?: string; memory?: string; resolve?: boolean; interview_url?: string; clickup_user_id?: number | null; form_ts?: number; form_keep?: boolean; editor_type?: string | null; rate?: number | null; bank_name?: string; bank_account?: string; bot_paused?: boolean };
+  const b = await req.json().catch(() => ({})) as { step?: string; interview_at?: string | null; interview_join_url?: string; offer_scope?: string; trial_brief?: string; trial_due_at?: string | null; status?: string; note?: string; notify?: string; memory?: string; resolve?: boolean; interview_url?: string; clickup_user_id?: number | null; form_ts?: number; form_keep?: boolean; editor_type?: string | null; rate?: number | null; bank_name?: string; bank_account?: string; bot_paused?: boolean; delay_hours?: number };
   const patch: Record<string, unknown> = {};
   if (b.status !== undefined) {
     if (!(STATUSES as readonly string[]).includes(b.status)) return NextResponse.json({ error: 'bad status' }, { status: 400 });
@@ -86,6 +86,10 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   if (b.resolve) { patch.needs_attention = false; patch.attention_note = ''; }
   if (typeof b.bot_paused === 'boolean') patch.bot_paused = b.bot_paused;
   if (b.status === 'applied') patch.applied_at = new Date().toISOString();
+  // Any stage move cancels a message still waiting to go out; "ไม่ผ่าน" at the interview queues its message instead (sent by the cron).
+  const delayH = b.status === 'rejected' && b.delay_hours && b.delay_hours > 0 && b.delay_hours <= 72 ? b.delay_hours : 0;
+  if (b.status) { patch.delayed_msg = null; patch.delayed_at = null; }
+  if (delayH && (b.notify || '').trim()) { patch.delayed_msg = (b.notify || '').trim().slice(0, 2000); patch.delayed_at = new Date(Date.now() + delayH * 3600e3).toISOString(); }
   // Editor type + agreed price per piece; bank details (admin only, never sent to LINE or the assistant).
   if (b.editor_type !== undefined) {
     if (b.editor_type !== null && !['general', 'motion'].includes(b.editor_type)) return NextResponse.json({ error: 'bad editor_type' }, { status: 400 });
@@ -135,7 +139,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   if (b.step && STEP_TH[b.step]) await logEvent(db, params.id, STEP_TH[b.step], b.step === 'interview_time' && patch.interview_at ? String(patch.interview_at) : '', actor);
   else if (b.interview_at !== undefined && !b.step) await logEvent(db, params.id, STEP_TH.interview_time, String(patch.interview_at || 'ล้างเวลา'), actor);
   let sent = false; let sendError = '';
-  const msg = (b.notify || '').trim().slice(0, 2000);
+  const msg = delayH ? '' : (b.notify || '').trim().slice(0, 2000);
+  if (delayH) await logEvent(db, params.id, `ตั้งเวลาส่งข้อความ "ไม่ผ่าน" อีก ${delayH} ชม.`, String(patch.delayed_at), actor);
   if (msg) {
     try {
       const { data: u } = await db.from('line_users').select('role, status, survey_done_at, interview_url, profile_id, editor_type, rate, trial_brief, trial_due_at, offer_scope, offer_scope_path, full_name, display_name').eq('line_user_id', params.id).single();

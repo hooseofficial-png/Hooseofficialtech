@@ -115,7 +115,7 @@ function Review({ users, reload }: { users: U[] | null; reload: () => void }) {
     setBusy(u.line_user_id);
     const r = await fetch(`/api/admin/line/${u.line_user_id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({})); setBusy('');
-    toast(!r.ok ? (j.error || 'ไม่สำเร็จ') : j.sendError ? `${label} แล้ว แต่ส่ง LINE ไม่สำเร็จ` : body.notify ? `${label} · ส่งใน LINE แล้ว` : `${label} แล้ว`);
+    toast(!r.ok ? (j.error || 'ไม่สำเร็จ') : j.sendError ? `${label} แล้ว แต่ส่ง LINE ไม่สำเร็จ` : body.delay_hours ? `${label} · จะส่งใน LINE อีก ${body.delay_hours} ชม.` : body.notify ? `${label} · ส่งใน LINE แล้ว` : `${label} แล้ว`);
     if (r.ok) reload();
   }
   const nm = (u: U) => u.full_name || u.display_name || 'ผู้สมัคร';
@@ -337,7 +337,7 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
         <b className="ell">{name}</b></span></td>
       <td style={{ fontSize: 12 }}>{a.length ? <span style={{ color: '#E5484D', fontWeight: 600 }}>{a[0].text}</span> : subStep(u)}</td>
       <td onClick={e => e.stopPropagation()}><div className="row w" style={{ gap: 6, justifyContent: 'flex-end' }}>
-        {u.status === 'interview' ? <>{B('คุยแล้ว', pass, true)}{noShow && noShowBtn()}{no('ไม่ผ่าน')}</>
+        {u.status === 'interview' ? <>{B('คุยแล้ว', pass, true)}{noShow && noShowBtn()}<button className="btn sm ghost" disabled={busy} onClick={() => move(u, 'rejected', 'ไม่ผ่าน', { delay_hours: 6 }, `ไม่ผ่าน และแจ้ง ${name} ทาง LINE ในอีก 6 ชั่วโมง?`)}>ไม่ผ่าน</button></>
           : u.status === 'trial' ? (
             !u.trial_sent_at ? B('ส่งผลงานทดลอง', () => expand('trial'), true)
             : !u.trial_submitted_at ? B('รอการตอบกลับ', () => act(u, { step: 'trial_received' }, 'ได้รับผลงานทดลอง'))
