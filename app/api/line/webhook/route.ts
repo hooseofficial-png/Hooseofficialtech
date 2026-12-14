@@ -33,6 +33,7 @@ type LineEvent = {
 
 const MENU = /^(เมนู|menu|เริ่มใหม่|start)$/i;
 const USER_COLS = 'line_user_id, display_name, full_name, phone, email, role, status, position, portfolio_url, memory, survey, survey_done_at, profile_id, interview_booked_at, bot_paused, editor_type, interview_at, trial_url, trial_sent_at, trial_submitted_at, offer_sent_at, offer_answer, docs_submitted_at, rate';
+const VIP_APPLY = /^สมัครนักตัดต่อพิเศษ\s*(ค่ะ|คะ|ครับ|นะคะ|นะครับ)?[!！.]*$/;
 const LOGIN = /^(เข้าสู่ระบบ|ล็อกอิน|login|sign ?in|ทีมงาน|ทีมงาน hoose)$/i;
 const APPLY = /^(สมัคร|ใบสมัคร|apply|liff|ฟอร์ม|ฟอร์มสมัคร)$/i;
 const STATUS = /^(สถานะ|สถานะของฉัน|สถานะงาน|status|เช็กสถานะ|เช็คสถานะ)$/i;
@@ -135,6 +136,8 @@ async function handle(db: ReturnType<typeof sbAdmin>, ev: LineEvent) {
     const msg = (ev.message.text || '').trim();
     const quick = (m: LineMessage) => withQuickMenu(m, u);
     if (MENU.test(msg)) { await reply(ev.replyToken, [welcomeCard(u.display_name)]); return; }
+    // Hand-picked editors (the owner's own picks): "สมัครนักตัดต่อพิเศษ" skips portfolio, interview, trial and offer → stage 5 documents.
+    if (VIP_APPLY.test(msg)) { await vipStart(db, u, msg, ev.replyToken); return; }
     if (LOGIN.test(msg)) { await reply(ev.replyToken, [staffLoginCard(signLink(userId))]); return; }
     if (APPLY.test(msg)) { await reply(ev.replyToken, [u.role === 'crew' && ['new', 'applying'].includes(u.status) ? text(crewPrompt(u)) : u.role ? nextStepCard(u.role) : applyRoleCard()]); return; }
     if (STATUS.test(msg) && ['approved', 'active'].includes(u.status)) { await reply(ev.replyToken, [quick(statusCard(u))]); return; }
@@ -697,4 +700,28 @@ async function leaveAnswer(db: ReturnType<typeof sbAdmin>, u: LineUser, id: numb
     : 'ยังปล่อยงานไม่สำเร็จค่ะ น้องฮูสแจ้งทีมให้ช่วยดำเนินการแล้วนะคะ';
   await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: out });
   await reply(replyToken, [text(out)]);
+}
+
+/** "สมัครนักตัดต่อพิเศษ": editor picked by the owner — straight to stage 5 (documents to sign + data form). */
+async function vipStart(db: ReturnType<typeof sbAdmin>, u: LineUser, msg: string, replyToken: string) {
+  const name = u.full_name || u.display_name || '';
+  const now = new Date().toISOString();
+  await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'user', content: msg });
+  // Already in documents or further along: don't move them back.
+  if (['onboarding', 'approved', 'active', 'blocked'].includes(u.status)) {
+    const out = u.status === 'onboarding' ? 'ขั้นตอนตอนนี้: อ่านและเซ็นเอกสาร กรอกแบบฟอร์มข้อมูลส่วนตัวจากการ์ดด้านบน เสร็จแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ค่ะ'
+      : u.status === 'blocked' ? 'ขอบคุณค่ะ ทีมงานจะติดต่อกลับในแชทนี้ค่ะ' : `คุณ${name} อยู่ในทีม HOOSE แล้วค่ะ 😊`;
+    if (u.status === 'blocked') await waitAdmin(db, u.line_user_id, msg);
+    await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: out });
+    await reply(replyToken, [text(out)]);
+    return;
+  }
+  await db.from('line_users').update({ role: 'editor', status: 'onboarding', status_changed_at: now, applied_at: now, docs_sent_at: now, docs_submitted_at: null, docs_verified_at: null,
+    needs_attention: true, attention_at: now, attention_note: 'นักตัดต่อพิเศษ (ข้ามขั้น 1–4) · ส่งเอกสารให้เซ็นแล้ว' }).eq('line_user_id', u.line_user_id);
+  await logEvent(db, u.line_user_id, 'นักตัดต่อพิเศษ · ข้ามขั้น 1–4 → เอกสาร + ยืนยันตัวตน', msg, 'ผู้สมัคร', 'stage');
+  const docs = await docLinks(db, 'editor');
+  const hello = `ยินดีต้อนรับคุณ${name} สู่ทีมตัดต่อ HOOSE ค่ะ 🎉 ขั้นตอนต่อไปคือเอกสารสำหรับเซ็นและข้อมูลส่วนตัวค่ะ`;
+  const cardMsg = resultCard('onboarding', 'editor', hello, '', signLink(u.line_user_id), docs, u.editor_type ?? null);
+  await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: hello + ' [การ์ดเอกสาร]' });
+  await reply(replyToken, [cardMsg || text(hello)]);
 }
