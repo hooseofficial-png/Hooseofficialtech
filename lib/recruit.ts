@@ -8,6 +8,7 @@ export type RU = {
   trial_sent_at?: string | null; trial_due_at?: string | null; trial_submitted_at?: string | null; trial_url?: string | null;
   offer_sent_at?: string | null; offer_answer?: string | null; offer_scope?: string | null; interview_join_url?: string | null; offer_answered_at?: string | null; rate?: number | null; editor_type?: string | null;
   docs_sent_at?: string | null; docs_submitted_at?: string | null; docs_verified_at?: string | null;
+  interview_nudges?: number | null; interview_nudged_at?: string | null;
   welcome_sent_at?: string | null; needs_attention?: boolean; attention_note?: string | null; profile_id?: string | null; clickup_user_id?: number | null; clickup_joined_at?: string | null;
 };
 
@@ -31,9 +32,10 @@ export function subStep(u: RU): string {
     case 'applied': return 'รอตรวจผลงาน';
     case 'interview':
       if (u.interview_done_at) return 'สัมภาษณ์แล้ว';
-      if (u.interview_at) return t(u.interview_at) > Date.now() ? 'นัดแล้ว' : 'ถึงเวลานัด · รอผล';
-      if ((u.no_show_count || 0) > 0) return 'ยังไม่ได้นัดใหม่';
-      return u.interview_booked_at ? 'แจ้งว่านัดแล้ว (ไม่มีเวลา)' : 'ยังไม่นัด';
+      if (u.interview_at) return t(u.interview_at) > Date.now() ? 'นัดแล้ว · รอสัมภาษณ์' : 'ถึงเวลานัด · รอผล';
+      { const f = u.interview_nudges ? ` · ติดตามแล้ว ${u.interview_nudges}/2` : '';
+        if ((u.no_show_count || 0) > 0) return 'ยังไม่ได้นัดใหม่' + f;
+        return (u.interview_booked_at ? 'แจ้งว่านัดแล้ว · ไม่พบใน Calendly' : 'รอนัดสัมภาษณ์') + f; }
     case 'trial':
       if (!u.trial_sent_at) return 'ส่งผลงานทดลอง';
       return u.trial_submitted_at ? 'ได้รับงานแล้ว · ผ่าน / ไม่ผ่าน' : 'รอการตอบกลับ';
@@ -72,7 +74,11 @@ export function alerts(u: RU): { level: 'red' | 'amber'; text: string }[] {
   if (u.needs_attention && (u.attention_note || '').startsWith('รอแอดมินตอบ')) late('รอแอดมินตอบ');
   switch (u.status) {
     case 'applied': if (ago(since) > 2 * D) late('รอตรวจผลงานเกิน 2 วัน'); break;
-    case 'interview': if (u.interview_at && !u.interview_done_at && Date.now() - t(u.interview_at) > 2 * H) late('สัมภาษณ์แล้ว ยังไม่บันทึกผล'); break;
+    case 'interview':
+      if (u.interview_at && !u.interview_done_at && Date.now() - t(u.interview_at) > 2 * H) late('สัมภาษณ์แล้ว ยังไม่บันทึกผล');
+      // Both follow-ups sent and still no booking 2 days later: the team decides (call them, or move to Lead เสีย).
+      if (!u.interview_at && (u.interview_nudges || 0) >= 2 && ago(u.interview_nudged_at) > 2 * D) late('ติดตาม 2 ครั้งแล้ว ยังไม่นัด');
+      break;
     case 'trial':
       if (!u.trial_sent_at && ago(since) > D) late('ยังไม่ส่งโจทย์ทดลอง');
       if (u.trial_submitted_at && ago(u.trial_submitted_at) > 2 * D) late('รอตรวจงานทดลองเกิน 2 วัน');

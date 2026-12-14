@@ -5,7 +5,7 @@ import { mailConfigured, sendMail } from '@/lib/mail';
 import { push, text } from '@/lib/line';
 import { formRows, nameKey, type FormRow } from '@/lib/gform';
 import { formFollowupMail } from '@/lib/form-mail';
-import { SITE, interviewReminderText } from '@/lib/line-cards';
+import { SITE, interviewReminderText, resultCard } from '@/lib/line-cards';
 import { calendlyConfigured, logEvent, syncCalendly } from '@/lib/recruit-server';
 import { alerts, JOURNEY, subStep, type RU } from '@/lib/recruit';
 import { sendGroupSummaries } from '@/lib/line-groups';
@@ -219,14 +219,14 @@ async function formOnlyEmails(db: ReturnType<typeof sbAdmin>, now: number): Prom
   return n;
 }
 
-const RU_COLS = 'line_user_id, display_name, full_name, role, status, following, applied_at, status_changed_at, interview_booked_at, interview_at, interview_done_at, interview_reminded_at, interview_url, interview_join_url, trial_sent_at, trial_due_at, trial_submitted_at, trial_reminded_at, offer_sent_at, offer_answer, docs_sent_at, docs_submitted_at, docs_verified_at, profile_id, clickup_joined_at';
+const RU_COLS = 'line_user_id, display_name, full_name, role, status, following, bot_paused, attention_note, needs_attention, interview_nudges, interview_nudged_at, no_show_count, applied_at, status_changed_at, interview_booked_at, interview_at, interview_done_at, interview_reminded_at, interview_url, interview_join_url, trial_sent_at, trial_due_at, trial_submitted_at, trial_reminded_at, offer_sent_at, offer_answer, docs_sent_at, docs_submitted_at, docs_verified_at, profile_id, clickup_joined_at';
 
 /**
  * Journey timers (every minute): Calendly sync (every 5 min), LINE reminder 1 h before the interview,
  * trial deadline reminder (24 h before), and at 09:00 (Bangkok) an e-mail to the admins listing every "กันหลวม" alert.
  */
 async function journeyTick(db: ReturnType<typeof sbAdmin>, now: number) {
-  const res = { calendly: 0, interviewReminders: 0, trialReminders: 0, digest: 0, error: '' };
+  const res = { calendly: 0, interviewReminders: 0, interviewFollowups: 0, trialReminders: 0, digest: 0, error: '' };
   const minute = new Date(now).getUTCMinutes();
   if (calendlyConfigured() && minute % 5 === 0) {
     const r = await syncCalendly(db); res.calendly = r.updated; if (r.error) res.error = r.error;
@@ -245,6 +245,30 @@ async function journeyTick(db: ReturnType<typeof sbAdmin>, now: number) {
           await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: body });
           await logEvent(db, u.line_user_id, 'แจ้งเตือนใน LINE 1 ชม.ก่อนสัมภาษณ์');
           res.interviewReminders++;
+        }
+      }
+      // Stage 2, passed but no interview booked: follow up at most 2 times (1 day after the stage / their last message, then 2 days later),
+      // only 10:00–19:00 Bangkok, never while an admin handles the chat or a question waits for the team.
+      if (u.status === 'interview' && !u.interview_at && !u.interview_done_at && u.following && !u.bot_paused && (u.interview_nudges || 0) < 2
+        && !(u.needs_attention && (u.attention_note || '').startsWith('รอแอดมินตอบ'))) {
+        const bkkHour = (new Date(now).getUTCHours() + 7) % 24;
+        const { data: lastMsg } = await db.from('line_messages').select('created_at').eq('line_user_id', u.line_user_id).eq('role', 'user').order('id', { ascending: false }).limit(1).maybeSingle();
+        const since = Math.max(+new Date(u.status_changed_at || 0), +new Date(lastMsg?.created_at || 0), +new Date(u.interview_nudged_at || 0));
+        const wait = (u.interview_nudges || 0) === 0 ? DAY : 2 * DAY;
+        if (bkkHour >= 10 && bkkHour < 19 && now - since >= wait) {
+          const n = (u.interview_nudges || 0) + 1;
+          const you = name ? `คุณ${name}` : 'คุณ';
+          const body = u.interview_booked_at
+            ? `สวัสดีค่ะ${you} 😊 ทีม HOOSE ยังไม่พบนัดสัมภาษณ์ของ${you}ในระบบค่ะ (อาจจองด้วยอีเมลอื่น) รบกวนพิมพ์วันและเวลาที่นัดไว้ในแชทนี้ หรือกดเลือกเวลาใหม่จากปุ่มด้านล่างได้เลยค่ะ`
+            : n === 1
+              ? `สวัสดีค่ะ${you} 😊 ทีม HOOSE ยังรอนัดคุยกับ${you}อยู่นะคะ กดปุ่มด้านล่างเพื่อเลือกเวลาสัมภาษณ์ (ประมาณ 30 นาที ทาง Google Meet) นัดแล้วพิมพ์ "เสร็จสิ้น" ในแชทนี้ ถ้าไม่มีเวลาที่สะดวก พิมพ์ช่วงเวลาที่ว่างมาได้เลย ทีมจะจัดเวลาให้ค่ะ`
+              : `${you} ยังสนใจร่วมงานกับ HOOSE อยู่ไหมคะ 😊 ถ้ายังสนใจ กดเลือกเวลาสัมภาษณ์จากปุ่มด้านล่างได้เลย หรือพิมพ์ช่วงเวลาที่สะดวกมาในแชทนี้ ทีมจะจัดเวลาให้ค่ะ`;
+          const cardMsg = resultCard('interview', u.role, body, (u as { interview_url?: string }).interview_url || '');
+          await push(u.line_user_id, [cardMsg || text(body)]);
+          await db.from('line_users').update({ interview_nudges: n, interview_nudged_at: new Date(now).toISOString() }).eq('line_user_id', u.line_user_id);
+          await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: body });
+          await logEvent(db, u.line_user_id, `ติดตามนัดสัมภาษณ์ ครั้งที่ ${n}/2`, '', 'ระบบ');
+          res.interviewFollowups++;
         }
       }
       // Trial work: 24 h before the deadline if nothing was sent yet.
