@@ -7,7 +7,7 @@ import { toast } from '@/lib/ui';
 import { fillLetter } from '@/lib/offer-letter';
 import { JOURNEY, alerts, interviewOrder, subStep, teamTurn, thTime } from '@/lib/recruit';
 
-type U = { line_user_id: string; display_name: string; full_name: string; phone: string; email: string; role: string | null; status: string; position: string; portfolio_url: string; following: boolean; last_seen_at: string; applied_at: string | null; created_at: string; status_changed_at: string | null; needs_attention: boolean; attention_note: string; survey: Record<string, string | string[]>; survey_done_at: string | null; picture_url: string; editor_type: 'general' | 'motion' | null; rate: number | null; bank_name: string | null; bank_account: string | null;
+type U = { line_user_id: string; display_name: string; full_name: string; phone: string; email: string; role: string | null; status: string; position: string; portfolio_url: string; following: boolean; last_seen_at: string; applied_at: string | null; created_at: string; status_changed_at: string | null; needs_attention: boolean; attention_note: string; survey: Record<string, string | string[]>; survey_done_at: string | null; picture_url: string; editor_type: 'general' | 'motion' | null; rate: number | null; bank_name: string | null; bank_account: string | null; note?: string | null;
   profile_id: string | null; clickup_user_id: number | null; interview_booked_at: string | null; interview_at: string | null; interview_done_at: string | null; interview_reminded_at: string | null; no_show_count: number;
   trial_brief: string | null; trial_due_at: string | null; trial_sent_at: string | null; trial_url: string | null; trial_submitted_at: string | null;
   offer_sent_at: string | null; offer_answer: string | null; offer_answered_at: string | null; docs_sent_at: string | null; docs_submitted_at: string | null; docs_verified_at: string | null; welcome_sent_at: string | null; clickup_joined_at: string | null; offer_scope: string | null; interview_join_url: string | null; offer_scope_path: string | null };
@@ -286,6 +286,26 @@ const toLocalInput = (iso?: string | null) => { if (!iso) return ''; const d = n
 const fromLocalInput = (v: string) => v ? new Date(v).toISOString() : null;
 
 /** One applicant as a table row (drag to move) · forms (time, trial brief, work details) open in a row below. */
+/** Team note on a Pipeline row: shows the saved note, click to edit, saved on Enter / leaving the field (Esc cancels). */
+function NoteBox({ u }: { u: U }) {
+  const [note, setNote] = useState(u.note || ''); const [draft, setDraft] = useState(''); const [edit, setEdit] = useState(false); const [saving, setSaving] = useState(false);
+  async function save() {
+    const v = draft.trim();
+    if (v === note) { setEdit(false); return; }
+    setSaving(true);
+    const r = await fetch(`/api/admin/line/${u.line_user_id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: v }) });
+    setSaving(false);
+    if (r.ok) { setNote(v); setEdit(false); toast(v ? 'บันทึกโน้ตแล้ว' : 'ลบโน้ตแล้ว'); } else toast('บันทึกโน้ตไม่สำเร็จ');
+  }
+  if (edit) return <textarea autoFocus value={draft} disabled={saving} rows={2} placeholder="พิมพ์โน้ต… (Enter = บันทึก, Shift+Enter = ขึ้นบรรทัด)"
+    onChange={e => setDraft(e.target.value)} onBlur={save}
+    onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') setEdit(false); }}
+    style={{ width: 240, fontSize: 12, padding: '6px 8px', borderRadius: 8, border: '1px solid var(--blue)', fontFamily: 'inherit', resize: 'vertical' }} />;
+  return <button type="button" title="กดเพื่อแก้ไขโน้ต" onClick={() => { setDraft(note); setEdit(true); }}
+    style={{ maxWidth: 240, textAlign: 'left', fontSize: 12, padding: '6px 10px', borderRadius: 8, border: '1px dashed #C9C9D6', background: note ? '#FFFBEA' : 'transparent', color: note ? 'var(--ink)' : '#8A8AA0', cursor: 'text', whiteSpace: 'pre-wrap', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' as const }}>
+    {note ? '📝 ' + note : '+ เพิ่มโน้ต'}</button>;
+}
+
 function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
   act: (u: U, body: Record<string, unknown>, label: string, ask?: string) => void;
   move: (u: U, status: string, label: string, extra?: Record<string, unknown>, ask?: string) => void }) {
@@ -339,7 +359,7 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
       <td onClick={e => e.stopPropagation()}><div className="row w" style={{ gap: 6, justifyContent: 'flex-end' }}>
         {u.status === 'interview' ? <>{B('คุยแล้ว', pass, true)}{noShow && noShowBtn()}<button className="btn sm ghost" disabled={busy} onClick={() => move(u, 'rejected', 'ไม่ผ่าน', { delay_hours: 6 }, `ไม่ผ่าน และแจ้ง ${name} ทาง LINE ในอีก 6 ชั่วโมง?`)}>ไม่ผ่าน</button></>
           : u.status === 'trial' ? (
-            !u.trial_sent_at ? B('ส่งผลงานทดลอง', () => expand('trial'), true)
+            !u.trial_sent_at ? <>{B('ส่งผลงานทดลอง', () => expand('trial'), true)}<NoteBox u={u} /></>
             : !u.trial_submitted_at ? B('รอการตอบกลับ', () => act(u, { step: 'trial_received' }, 'ได้รับผลงานทดลอง'))
             : <>{B('ผ่าน', pass, true)}{no('ไม่ผ่าน')}</>)
           : u.status === 'offer' ? <>
