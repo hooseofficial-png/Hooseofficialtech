@@ -7,6 +7,11 @@ import { toast } from '@/lib/ui';
 import { fillLetter } from '@/lib/offer-letter';
 import { JOURNEY, alerts, interviewOrder, subStep, teamTurn, thTime } from '@/lib/recruit';
 
+// Stage 4 work types: the short description shows in the dropdown and is the letter's default work scope.
+const OFFER_TYPES: Record<string, { label: string; scope: string }> = {
+  general: { label: 'ทั่วไป · คลิปสั้น 15–60 วิ, 4 คลิป/สัปดาห์', scope: 'ตัดคลิปสั้น 15–60 วินาที สัปดาห์ละ 4 คลิป ส่งงานภายใน 48 ชั่วโมงหลังได้รับฟุตเทจ แก้ไขได้ 2 ครั้ง' },
+  motion: { label: 'Motion Graphic · ตัดต่อ + กราฟิก, ส่งใน 72 ชม.', scope: 'ตัดต่อพร้อม Motion Graphic ตามบรีฟ ส่งงานภายใน 72 ชั่วโมงหลังได้รับบรีฟ แก้ไขได้ 2 ครั้ง' },
+};
 type U = { line_user_id: string; display_name: string; full_name: string; phone: string; email: string; role: string | null; status: string; position: string; portfolio_url: string; following: boolean; last_seen_at: string; applied_at: string | null; created_at: string; status_changed_at: string | null; needs_attention: boolean; attention_note: string; survey: Record<string, string | string[]>; survey_done_at: string | null; picture_url: string; editor_type: 'general' | 'motion' | null; rate: number | null; bank_name: string | null; bank_account: string | null; note?: string | null;
   profile_id: string | null; clickup_user_id: number | null; interview_booked_at: string | null; interview_at: string | null; interview_done_at: string | null; interview_reminded_at: string | null; no_show_count: number;
   trial_brief: string | null; trial_due_at: string | null; trial_sent_at: string | null; trial_url: string | null; trial_submitted_at: string | null;
@@ -318,6 +323,7 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
   const [due, setDue] = useState(toLocalInput(u.trial_due_at) || toLocalInput(new Date(Date.now() + 3 * DAY).toISOString()));
   const [scope, setScope] = useState(u.offer_scope || ''); const [rate, setRate] = useState(u.rate ? String(u.rate) : ''); const [pdf, setPdf] = useState('');
   const [etype, setEtype] = useState<string>(u.editor_type || 'general');
+  const [more, setMore] = useState(false); // scope text + PDF are optional: the letter template already covers them
   async function uploadScope(f?: File) {
     if (!f) return;
     const fd = new FormData(); fd.append('file', f);
@@ -392,13 +398,28 @@ function JourneyRow({ u, n, busy, act, move }: { u: U; n: number; busy: boolean;
           <textarea className="in-t" rows={2} style={{ flex: '1 1 320px' }} value={brief} onChange={e => setBrief(e.target.value)} placeholder="โจทย์ผลงานทดลอง + ลิงก์ฟุตเทจ" />
           <input type="datetime-local" className="in-t" style={{ maxWidth: 220 }} value={due} onChange={e => setDue(e.target.value)} title="กำหนดส่ง" />
           {B('ส่งโจทย์ทาง LINE', sendTrial, true)}</div>}
-        {form === 'offer' && <div className="row w" style={{ gap: 6, alignItems: 'flex-start' }}>
-          <textarea className="in-t" rows={3} style={{ flex: '1 1 340px' }} value={scope} onChange={e => setScope(e.target.value)} placeholder="รูปแบบการทำงาน เช่น ตัดคลิปสั้น 15–60 วิ · 4 คลิป/สัปดาห์ · ส่งภายใน 48 ชม." />
-          <select className="in-t" style={{ maxWidth: 150 }} value={etype} onChange={e => setEtype(e.target.value)}><option value="general">ทั่วไป</option><option value="motion">Motion Graphic</option></select>
-          <input className="in-t" style={{ maxWidth: 160 }} inputMode="numeric" value={rate} onChange={e => setRate(e.target.value.replace(/\D/g, ''))} placeholder="เรท (บาท/ชิ้น)" />
-          <label className="btn sm ghost" style={{ cursor: 'pointer' }}>{pdf || u.offer_scope_path ? '✓ PDF แนบแล้ว' : '+ แนบ PDF'}<input type="file" accept="application/pdf" hidden onChange={e => uploadScope(e.target.files?.[0])} /></label>
-          {B('ส่ง Official Letter ทาง LINE', () => act(u, { step: u.offer_sent_at ? 'offer_resend' : 'offer_send', offer_scope: scope, rate: Number(rate), editor_type: etype, notify: NOTIFY.offer_send(name) }, 'ส่ง Official Letter',
-            `ส่งรูปแบบการทำงาน + เรท ${Number(rate).toLocaleString('th-TH')} บาท/ชิ้น ให้ ${name} ทาง LINE?`), true, !rate || !scope.trim())}</div>}
+        {form === 'offer' && <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 720 }}>
+          <div className="row w" style={{ gap: 8, alignItems: 'center' }}>
+            <select className="in-t" style={{ flex: '1 1 280px', height: 40 }} value={etype} onChange={e => setEtype(e.target.value)} title="ประเภทงาน">
+              {Object.entries(OFFER_TYPES).map(([k, o]) => <option key={k} value={k}>{o.label}</option>)}</select>
+            <div className="row" style={{ gap: 6, alignItems: 'center', flex: '0 1 200px' }}>
+              <input className="in-t" style={{ width: 120, height: 40 }} inputMode="numeric" value={rate} onChange={e => setRate(e.target.value.replace(/\D/g, ''))} placeholder="เรท" />
+              <span className="mut">บาท/ชิ้น</span></div>
+            {B(u.offer_sent_at ? 'ส่ง Official Letter ใหม่' : 'ส่ง Official Letter', () => {
+              const sc = scope.trim() || OFFER_TYPES[etype]?.scope || '';
+              act(u, { step: u.offer_sent_at ? 'offer_resend' : 'offer_send', offer_scope: sc, rate: Number(rate), editor_type: etype, notify: NOTIFY.offer_send(name) }, 'ส่ง Official Letter',
+                `ส่ง Official Letter ถึงคุณ${name} ทาง LINE · ${OFFER_TYPES[etype]?.label.split(' · ')[0]} · เรท ${Number(rate).toLocaleString('th-TH')} บาท/ชิ้น?`);
+            }, true, !rate)}
+          </div>
+          <div className="row w" style={{ gap: 10, alignItems: 'center' }}>
+            <span className="mut">ใช้ Template Official Letter · ชื่อในจดหมาย: คุณ{name}</span>
+            <button type="button" className="btn sm ghost" onClick={() => setMore(!more)}>{more ? 'ซ่อนรายละเอียดเพิ่มเติม' : 'ปรับรายละเอียด / แนบ PDF'}</button>
+          </div>
+          {more && <div className="row w" style={{ gap: 8, alignItems: 'flex-start' }}>
+            <textarea className="in-t" rows={2} style={{ flex: '1 1 360px' }} value={scope} onChange={e => setScope(e.target.value)} placeholder={OFFER_TYPES[etype]?.scope} />
+            <label className="btn sm ghost" style={{ cursor: 'pointer' }}>{pdf || u.offer_scope_path ? '✓ PDF แนบแล้ว' : '+ แนบ PDF'}<input type="file" accept="application/pdf" hidden onChange={e => uploadScope(e.target.files?.[0])} /></label>
+          </div>}
+        </div>}
       </div>
     </td></tr>}
   </>;
