@@ -62,6 +62,12 @@ export default function Welcome() {
     await new Promise(r => setTimeout(r, 700));
     window.location.href = mode === 'invited' ? next : joinedId ? `/p/${joinedId}` : '/?tour=1';
   }
+  /** "บัญชีนักตัดต่อ": skip the production onboarding and open the editor dashboard right away. */
+  async function openEditor() {
+    setBusy(true);
+    if (uid) await sb().from('profiles').update({ onboarded_at: new Date().toISOString() }).eq('id', uid);
+    window.location.href = '/editor';
+  }
   async function nextStep() {
     if (screen === 'start') {
       if (mode === 'join') {
@@ -118,6 +124,12 @@ export default function Welcome() {
                 <b>มี Party Code แล้ว</b><small>สำหรับคนที่ทีมชวนเข้ามา</small>
                 <span className="pos-desc">ใส่ Code 6 ตัวที่ได้จาก Production Manager หรือ Producer</span>
                 <span className="pos-check" aria-hidden="true">✓</span>
+              </button>
+              {/* Editors go straight to their dashboard (no production onboarding). */}
+              <button type="button" className="pos-card start-card" disabled={busy} onClick={openEditor}>
+                <span className="pos-ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="6" cy="7" r="3"/><circle cx="6" cy="17" r="3"/><path d="M8.6 8.6L20 18M8.6 15.4L20 6"/></svg></span>
+                <b>บัญชีนักตัดต่อ</b><small>สำหรับนักตัดต่อของทีม HOOSE</small>
+                <span className="pos-desc">ดูงานที่ถืออยู่ กำหนดส่ง และงานที่ส่งแล้ว ในหน้า Dashboard นักตัดต่อ</span>
               </button>
             </div>
             {mode === 'join' && <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 420 }}>
