@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import AdminShell from '@/components/admin/AdminShell';
 import { NOTIFY, ROLE_TH, STATUS_TH, STATUS_CHIP, fmt } from '@/lib/admin-ui';
 import { toast } from '@/lib/ui';
+import CrewDirectory from '@/components/admin/CrewDirectory';
 import { fillLetter } from '@/lib/offer-letter';
 import { JOURNEY, alerts, interviewOrder, subStep, teamTurn, thTime } from '@/lib/recruit';
 
@@ -29,7 +30,7 @@ const FUNNEL = ['new', 'applying', 'applied', 'interview', 'trial', 'offer', 'on
 export default function LineAdmin() {
   const [users, setUsers] = useState<U[] | null>(null);
   const [denied, setDenied] = useState(false);
-  const [mode, setMode] = useState<'overview' | 'review' | 'team' | 'all'>('review');
+  const [mode, setMode] = useState<'overview' | 'review' | 'team' | 'crew' | 'all'>('review');
   const [role, setRole] = useState('all'); const [status, setStatus] = useState('all'); const [q, setQ] = useState('');
   const load = () => fetch('/api/admin/line').then(async r => {
     if (r.status === 403 || r.status === 401) { setDenied(true); return; }
@@ -39,6 +40,7 @@ export default function LineAdmin() {
     load();
     const f = new URLSearchParams(window.location.search).get('f');
     if (f === 'attention') { setMode('all'); setStatus('attention'); }
+    if (new URLSearchParams(window.location.search).get('tab') === 'crew') setMode('crew');
   }, []);
   const byRole = useMemo(() => (users || []).filter(u => role === 'all' || (role === 'none' ? !u.role : u.role === role)), [users, role]);
   const rows = useMemo(() => {
@@ -53,11 +55,13 @@ export default function LineAdmin() {
       <div className="seg" role="tablist" style={{ alignSelf: 'flex-start' }}>
         <button className={mode === 'review' ? 'on' : ''} onClick={() => setMode('review')}>Pipeline ({(users || []).filter(u => ['applied', 'interview', 'trial', 'offer', 'onboarding', 'approved'].includes(u.status)).length})</button>
         <button className={mode === 'overview' ? 'on' : ''} onClick={() => setMode('overview')}>สรุปรับสมัคร</button>
-        <button className={mode === 'team' ? 'on' : ''} onClick={() => setMode('team')}>ทีมงาน</button>
+        <button className={mode === 'team' ? 'on' : ''} onClick={() => setMode('team')}>ทีมงานตัดต่อ</button>
+        <button className={mode === 'crew' ? 'on' : ''} onClick={() => setMode('crew')}>ทีมงานโปรดักชั่น</button>
         <button className={mode === 'all' ? 'on' : ''} onClick={() => setMode('all')}>ทั้งหมด</button>
       </div>
       {mode === 'overview' ? <Overview users={users} go={(m, st) => { setMode(m); if (st) setStatus(st); }} />
       : mode === 'team' ? <Team users={users} />
+      : mode === 'crew' ? <CrewDirectory />
       : mode === 'review' ? <Review users={users} reload={load} /> : <>
       <div className="seg" role="group" aria-label="บทบาท" style={{ alignSelf: 'flex-start' }}>
         {[['all', 'ทั้งหมด'], ['editor', 'นักตัดต่อ'], ['crew', 'ทีมโปรดักชัน'], ['manager', 'PM / Producer'], ['none', 'ยังไม่เลือก']].map(([k, l]) =>

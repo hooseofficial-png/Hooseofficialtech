@@ -27,7 +27,7 @@ const MAX_NUDGES = 2;
 /** 15 min / 1 h 30 min nudges only for silences that start after this change went live (no burst to older chats). */
 const NEW_NUDGES_FROM = Date.parse('2026-11-30T14:30:00Z');
 type U = { line_user_id: string; display_name: string; full_name: string; email: string; phone: string; role: string | null; status: string; position: string; portfolio_url: string; created_at: string; profile_id: string | null; interview_booked_at: string | null; status_changed_at: string | null;
-  trial_sent_at?: string | null; trial_submitted_at?: string | null; offer_sent_at?: string | null; offer_answer?: string | null; docs_submitted_at?: string | null };
+  trial_sent_at?: string | null; trial_submitted_at?: string | null; offer_sent_at?: string | null; offer_answer?: string | null; docs_submitted_at?: string | null; trial_due_at?: string | null; interview_at?: string | null };
 
 function progress(u: U) {
   const tick = (ok: boolean, label: string) => `${ok ? '[เรียบร้อย]' : '[ยังไม่ครบ]'} ${label}`;
@@ -98,7 +98,7 @@ export async function POST(req: Request) {
 
   const now = Date.now();
   const journey = await journeyTick(db, now);
-  const { data: people } = await db.from('line_users').select('line_user_id, display_name, full_name, email, phone, role, status, position, portfolio_url, created_at, profile_id, interview_booked_at, status_changed_at, trial_sent_at, trial_submitted_at, offer_sent_at, offer_answer, docs_submitted_at')
+  const { data: people } = await db.from('line_users').select('line_user_id, display_name, full_name, email, phone, role, status, position, portfolio_url, created_at, profile_id, interview_booked_at, status_changed_at, trial_sent_at, trial_submitted_at, trial_due_at, interview_at, offer_sent_at, offer_answer, docs_submitted_at')
     .in('status', ['new', 'applying', 'interview', 'trial', 'offer', 'onboarding', 'approved']).eq('following', true).gte('created_at', new Date(now - 60 * DAY).toISOString());
   if (!people?.length) return NextResponse.json({ ok: true, sent: 0, journey });
   const ids = people.map(p => p.line_user_id);
@@ -124,8 +124,11 @@ export async function POST(req: Request) {
 
     // 15 min, then 1 h 30 min, after they went quiet mid-step (the bot spoke last): ask again so the application starts for real.
     const quiet = now - anchorAt;
-    const stage = quiet >= 90 * MIN && quiet < DAY ? '90m' : quiet >= 15 * MIN && quiet < 90 * MIN ? '15m' : '';
-    if (last && last.role === 'assistant' && stage && anchorAt >= NEW_NUDGES_FROM) {
+    const stage = quiet >= 90 * MIN && quiet < 3 * HOUR ? '90m' : quiet >= 15 * MIN && quiet < 90 * MIN ? '15m' : '';
+    // Never "are you still there?" someone who is working to a deadline (trial brief not due yet) or waiting for a booked interview.
+    const onDeadline = (u.status === 'trial' && !!u.trial_sent_at && !u.trial_submitted_at && (!u.trial_due_at || +new Date(u.trial_due_at) > now))
+      || (u.status === 'interview' && !!u.interview_at && +new Date(u.interview_at) > now);
+    if (last && last.role === 'assistant' && stage && !onDeadline && anchorAt >= NEW_NUDGES_FROM) {
       const k = `${stage}@${anchorId}`;
       let seen: boolean | null = null;
       if (u.role === 'editor' && ['new', 'applying'].includes(u.status)) {
@@ -271,15 +274,17 @@ async function journeyTick(db: ReturnType<typeof sbAdmin>, now: number) {
           res.interviewFollowups++;
         }
       }
-      // Trial work: 24 h before the deadline if nothing was sent yet.
+      // Trial work: one reminder before the deadline if nothing was sent yet — 24 h before, or later when the brief gave less time
+      // (never in the first two-thirds of the time they were given), and only 09:00–20:00 Bangkok.
       if (u.status === 'trial' && u.trial_sent_at && u.trial_due_at && !u.trial_submitted_at && !u.trial_reminded_at && u.following) {
-        const left = +new Date(u.trial_due_at) - now;
-        if (left > 0 && left <= DAY) {
+        const due = +new Date(u.trial_due_at), given = due - +new Date(u.trial_sent_at), left = due - now;
+        const h = (new Date(now).getUTCHours() + 7) % 24;
+        if (left > 0 && left <= Math.min(DAY, given / 3) && h >= 9 && h < 20) {
           const body = `คุณ${name} อย่าลืมส่งผลงานทดลองนะคะ กำหนดส่ง ${new Date(u.trial_due_at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' })} ส่งลิงก์ในแชทนี้แล้วพิมพ์ "เสร็จสิ้น" ค่ะ`;
           await push(u.line_user_id, [text(body)]);
           await db.from('line_users').update({ trial_reminded_at: new Date(now).toISOString() }).eq('line_user_id', u.line_user_id);
           await db.from('line_messages').insert({ line_user_id: u.line_user_id, role: 'assistant', content: body });
-          await logEvent(db, u.line_user_id, 'เตือนกำหนดส่งงานทดลอง (24 ชม.)');
+          await logEvent(db, u.line_user_id, 'เตือนกำหนดส่งงานทดลอง');
           res.trialReminders++;
         }
       }
