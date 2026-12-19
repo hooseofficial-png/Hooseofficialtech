@@ -1,0 +1,3 @@
+-- Crew directory view (applied live as hoose_26_crew_directory). One row per crew person merged from
+-- web accounts + their project positions, crew-list names (crew_positions) and LINE OA sign-ups. Admin API only.
+-- See the live definition: select pg_get_viewdef('public.crew_directory');
