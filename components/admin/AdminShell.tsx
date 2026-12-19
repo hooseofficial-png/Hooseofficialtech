@@ -9,6 +9,7 @@ const NAV = [
   ['/admin/editing', 'ตัดต่อ'],
   ['/admin/production', 'โปรดักชัน'],
   ['/admin/crew', 'รายชื่อทีมงาน'],
+  ['/admin/files', 'ไฟล์'],
   ['/admin/line', 'รับสมัคร'],
   ['/admin/analytics', 'วิเคราะห์']
 ] as const;

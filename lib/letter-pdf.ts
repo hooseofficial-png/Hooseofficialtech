@@ -68,11 +68,14 @@ export async function createLetter(db: SupabaseClient, lineUserId: string, o: { 
 }
 
 /** The LINE message that carries the letter (no rate here — the rate is only in the PDF). */
+/** Days an Official Letter link stays open for the applicant after it is sent (admins can always open it in Super Dashboard › ไฟล์). */
+export const LETTER_DAYS = 7;
+
 export function offerMessage(name: string, letterUrl: string, extraPdf = '') {
   return [
     `เรียน คุณ${name}`,
     'HOOSE ขอแสดงความยินดีที่ท่านผ่านการคัดเลือก และขอส่งหนังสือแจ้งผลการคัดเลือกพร้อมข้อเสนอการร่วมงาน ตำแหน่งนักตัดต่อฟรีแลนซ์ มาให้ท่านพิจารณาค่ะ 🎉',
-    `📄 หนังสือแจ้งผลการคัดเลือกและข้อเสนอการร่วมงาน (PDF)\n${letterUrl}`,
+    `📄 หนังสือแจ้งผลการคัดเลือกและข้อเสนอการร่วมงาน (PDF · เปิดได้ ${LETTER_DAYS} วัน)\n${letterUrl}`,
     extraPdf ? `📎 รายละเอียดงานเพิ่มเติม (PDF)\n${extraPdf}` : '',
     'เมื่ออ่านรายละเอียดเรียบร้อยแล้ว กรุณาตอบกลับในแชทนี้ว่า "ตกลง" หรือ "ปฏิเสธ" ค่ะ\nขอบคุณค่ะ · ทีมงาน HOOSE'
   ].filter(Boolean).join('\n\n');
