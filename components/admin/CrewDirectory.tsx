@@ -36,7 +36,7 @@ export default function CrewDirectory() {
     <>
       {err ? <div className="notice"><span>{err}</span></div> : !rows ? <div className="empty">กำลังโหลด…</div> : <>
         <Grid>
-          <Tile label="ทีมงานทั้งหมด" value={rows.length} sub="บัญชีเว็บ + รายชื่อในโปรเจกต์ + LINE OA" />
+          <Tile label="ทีมงานทั้งหมด" value={rows.length} sub="บัญชีที่ใช้งานจริง มีชื่อและอีเมลติดต่อได้" />
           <Tile label="ส่งหาทาง LINE OA ได้" value={reachable} sub="เชื่อม LINE และยังเป็นเพื่อน OA" hot={reachable > 0} onClick={() => setReach('line')} />
           <Tile label="ยังส่งทาง LINE ไม่ได้" value={rows.length - reachable} sub="ยังไม่เชื่อม LINE OA" onClick={() => setReach('noline')} />
           <Tile label="ตำแหน่ง" value={byPos.filter(([p]) => p !== NO_POS).length} sub="จำนวนตำแหน่งที่มีคน" />
