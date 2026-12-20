@@ -65,6 +65,8 @@ export default function Login() {
     if (q.get('next')?.startsWith('/')) setNext(q.get('next')!);
     if (q.get('email')) setEmail(q.get('email')!);
     if (q.get('mode') === 'signup') setScreen('signup');
+    const e = q.get('e'); // from /auth/callback
+    if (e) setMsg(e === 'cancelled' ? 'ยกเลิกการเข้าสู่ระบบด้วย Google แล้ว' : e === 'nocode' ? 'ลิงก์เข้าสู่ระบบไม่ครบ ลองใหม่อีกครั้ง' : 'เข้าสู่ระบบด้วย Google ไม่สำเร็จ ลองใหม่อีกครั้ง หรือใช้อีเมลและรหัสผ่าน');
     // Old e-mails with a confirm link: Gmail's link scanner often opens the link first, so the user's own click says "expired".
     const h = new URLSearchParams(window.location.hash.slice(1));
     if (h.get('error_code') === 'otp_expired' || h.get('error') === 'access_denied') {
@@ -120,7 +122,8 @@ export default function Login() {
   }
   async function google() {
     setBusy(true);
-    const { error } = await sb().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: callback(next) } });
+    // prompt=select_account: let people with several Google accounts pick the right one every time.
+    const { error } = await sb().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: callback(next), queryParams: { prompt: 'select_account' } } });
     if (error) { setBusy(false); setMsg(th(error.message)); }
   }
 
